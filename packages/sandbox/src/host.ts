@@ -124,7 +124,8 @@ export const createSandbox = async (options: SandboxOptions): Promise<Sandbox> =
 		stopStatus();
 		throw error;
 	}
-	const link = connect(channel);
+	// The room's end says why (inside.ts).
+	const link = connect(channel, { window: 0 });
 	link.share('modules', modules, READ_ONLY);
 	link.share('room', room, READ_ONLY);
 	link.share('calls', calls);

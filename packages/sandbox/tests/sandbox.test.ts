@@ -3,9 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 import { createArray, createObject } from '@aweftjs/core';
 import { createSandbox, inProcess } from '@aweftjs/sandbox';
+import { child } from '@aweftjs/sandbox/node';
 
 import { document, grantsOf, open, reasonOf, runners, until } from './helpers.ts';
 
@@ -168,4 +171,49 @@ test('a runner that fails to start fails createSandbox, and a room whose channel
 	await assert.rejects(waiting, (e) => reasonOf(e) === 'closed');
 	await assert.rejects(stub!.echo!(1), (e) => reasonOf(e) === 'closed');
 	await sandbox.stop();
+});
+
+test('child: a room under a 48 MB heap reads 30 pages of 2 MB, because the link keeps no copy of what crossed', async () => {
+	// One curly apostrophe makes V8 hold the page at two bytes a character, as most real pages are.
+	const page = `${'a'.repeat(2_000_000 - 1)}\u2019`;
+	const { sandbox } = await open(() => child({ limits: { memoryMB: 48 } }), {
+		'app/Reader': `export const deps = ['web/Pages']; export default ({ imports }) => ({ read: async (n) => {
+			let total = 0;
+			for (let i = 0; i < n; i += 1) total += (await imports.Pages.get()).length;
+			return total;
+		} });`,
+	}, ['web/Pages'], { limits: { callMs: 120000 } });
+	try {
+		sandbox.expose('web/Pages', { get: () => page });
+		const { 'app/Reader': reader } = await sandbox.load(['app/Reader']);
+		assert.equal(await reader!.read!(30), 30 * page.length);
+	} finally {
+		await sandbox.stop();
+	}
+});
+
+test('the host keeps no copy of the pages it sent a room either', async () => {
+	setFlagsFromString('--expose-gc');
+	const gc = runInNewContext('gc') as () => void;
+	const page = `${'a'.repeat(2_000_000 - 1)}\u2019`;
+	const { sandbox } = await open(() => inProcess(), {
+		'app/Reader': `export const deps = ['web/Pages']; export default ({ imports }) => ({ read: async (n) => {
+			for (let i = 0; i < n; i += 1) await imports.Pages.get();
+			return n;
+		} });`,
+	}, ['web/Pages']);
+	try {
+		sandbox.expose('web/Pages', { get: () => page });
+		const { 'app/Reader': reader } = await sandbox.load(['app/Reader']);
+		await reader!.read!(1);
+		gc();
+		const before = process.memoryUsage().heapUsed;
+		await reader!.read!(30);
+		gc();
+		const grew = process.memoryUsage().heapUsed - before;
+		// Kept, 30 pages are 120 MB in this one process (both ends run here).
+		assert.ok(grew < 40 * 1048576, `the heap grew ${Math.round(grew / 1048576)} MB over 30 pages`);
+	} finally {
+		await sandbox.stop();
+	}
 });
