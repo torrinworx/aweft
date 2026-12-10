@@ -303,7 +303,8 @@ label), and `allow`, what a page in the frame may load beyond scripts: `styles: 
 inline styles, and `images`, `fonts` and `media`, each a list of origins beside the inside origin,
 `data:` and `blob:`. Scripts and connections never widen: `connect-src` stays refused whatever
 `allow` says, and the sandbox attribute stays `allow-scripts` alone. `child` takes
-`limits.memoryMB`, `read` (paths besides this package's own it may read), `env` (empty unless
+`limits.memoryMB` (what a call's arguments and answer take is freed once the call is answered,
+so a room under a small heap can read many large pages one at a time), `read` (paths besides this package's own it may read), `env` (empty unless
 given), and `wrap` (a command in front of the Node command: a bubblewrap invocation, a
 `sudo -u`). `createSandbox` takes `limits.callMs` (a call the room does not answer in time
 errors with `timeout`), because a room of any runner can hang. None of the limits ship with a

@@ -98,7 +98,9 @@ const namesOf = (value: unknown, what: string): string[] => {
  *   const room = entered.serve(loader);
  */
 export const enter = async (channel: Channel, options: InsideOptions = {}): Promise<Entered> => {
-	const link = connect(channel);
+	// No end of this link reads a refusal, so it keeps no sent commit: each one holds a whole
+	// call's text in its undo, and a room reading large pages would hold every one until it ends.
+	const link = connect(channel, { window: 0 });
 	const [modules, room, calls] = await Promise.all([
 		link.share<Record<string, unknown>>('modules').ready,
 		link.share<RoomDocument>('room').ready,
