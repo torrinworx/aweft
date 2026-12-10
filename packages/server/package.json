@@ -41,7 +41,7 @@
 		"@aweftjs/modules": "^0.1.1",
 		"@aweftjs/sync": "^0.1.1",
 		"@types/node": "^24.13.3",
-		"ws": "^8.21.3"
+		"ws": "^8.23.2"
 	},
 	"devDependencies": {
 		"@aweftjs/testing": "^0.1.1",
