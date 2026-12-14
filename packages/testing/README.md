@@ -275,6 +275,10 @@ which is also how two applications share one database. **The throwaway owns ever
 out** and ends them all in `stop`, so do not end one yourself: `pg` throws "Called end on pool more
 than once" for the second call, and that throw is its, not this package's.
 
+Test files that run at once in separate processes can each start one. A cluster that finds its
+port already taken by another is started again on a fresh port, and the start that lost leaves
+nothing behind: no directory, and no wait when the process exits.
+
 `embedded-postgres` and `pg` are optional peers: a project that never opens a store installs
 neither, and one that asks for a throwaway without them gets `peer-not-installed` naming what to
 install. `throwaway` takes how the peers are reached, so that refusal can be reached without
