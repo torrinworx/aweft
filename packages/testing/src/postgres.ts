@@ -125,7 +125,7 @@ const start = async (load: Load): Promise<Throwaway> => {
 		}
 	};
 	const Embedded = (await reach('embedded-postgres')).default as new (options: object) => {
-		initialise(): Promise<void>; start(): Promise<void>; stop(): Promise<void>;
+		initialise(): Promise<void>; start(): Promise<void>; stop(): Promise<void>; process?: unknown;
 	};
 	const pg = (await reach('pg')).default as { Pool: new (options: object) => unknown };
 
@@ -139,8 +139,17 @@ const start = async (load: Load): Promise<Throwaway> => {
 		databaseDir: directory, port, ...credentials,
 		persistent: false, onLog: () => {}, onError: () => {},
 	});
-	await cluster.initialise();
-	await cluster.start();
+	try {
+		await cluster.initialise();
+		await cluster.start();
+	} catch (error) {
+		// A lost port race ends here: the server found the port taken and exited. embedded-postgres
+		// keeps the dead child, and its exit hook waits for an exit event that already fired, which
+		// held the process open ten seconds past its last test. initdb's directory is about 40 MB.
+		cluster.process = undefined;
+		rmSync(directory, { recursive: true, force: true });
+		throw error;
+	}
 
 	const connection = { host: 'localhost', port, ...credentials, database: 'postgres' };
 

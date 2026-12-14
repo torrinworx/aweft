@@ -2,6 +2,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { throwaway } from '../src/postgres.ts';
 
@@ -77,4 +82,57 @@ test('a peer that will not load refuses with the name to install', async () => {
 			return true;
 		},
 	);
+});
+
+test('throwaways that several processes start at once on a port already taken each end on a cluster of their own, and leave nothing behind', async () => {
+	const held = await throwaway();
+	const parent = mkdtempSync(join(tmpdir(), 'contested-'));
+	try {
+		const heldDirectory = (await (await held.pool()).query('SHOW data_directory')).rows[0]?.['data_directory'];
+		// Each process's first cluster is pointed at the port this one holds, which is what two
+		// processes handed the same free port amounts to for the one that starts second.
+		const source = `
+			import { throwaway } from '${new URL('../src/postgres.ts', import.meta.url).href}';
+			const Real = (await import('embedded-postgres')).default;
+			let taken = ${String(held.port)};
+			class Contested extends Real {
+				constructor(options) { super(taken === 0 ? options : { ...options, port: taken }); taken = 0; }
+			}
+			const db = await throwaway((name) => (name === 'pg' ? import('pg') : Promise.resolve({ default: Contested })));
+			const { rows } = await (await db.pool()).query('SHOW data_directory');
+			await db.stop();
+			console.log(JSON.stringify({ port: db.port, directory: rows[0].data_directory }));
+		`;
+		const started = Array.from({ length: 4 }, (_, i) => {
+			const own = join(parent, String(i));
+			mkdirSync(own);
+			return new Promise<{ own: string; code: number | null; said: string; lingered: number }>((resolve) => {
+				const child = spawn(process.execPath, ['--conditions=aweft-source', '--input-type=module', '-e', source], {
+					cwd: fileURLToPath(new URL('.', import.meta.url)), env: { ...process.env, TMPDIR: own },
+				});
+				let said = '';
+				let at = 0;
+				child.stdout.on('data', (chunk: Buffer) => { said += chunk.toString(); at = Date.now(); });
+				child.stderr.on('data', (chunk: Buffer) => { said += chunk.toString(); });
+				const limit = setTimeout(() => child.kill('SIGKILL'), 60_000);
+				child.on('exit', (code) => { clearTimeout(limit); resolve({ own, code, said, lingered: Date.now() - at }); });
+			});
+		});
+		const ran = await Promise.all(started);
+		const answers = ran.map(({ code, said }) => {
+			assert.equal(code, 0, said);
+			return JSON.parse(said) as { port: number; directory: string };
+		});
+		assert.equal(new Set(answers.map((one) => one.directory).concat(String(heldDirectory))).size, 5, 'two processes were answered by one cluster');
+		assert.equal(answers.some((one) => one.port === held.port), false);
+		for (const { own, lingered } of ran) {
+			assert.deepEqual(readdirSync(own), [], 'the start that lost the port left its directory behind');
+			// The stall this guards against is embedded-postgres's exit hook waiting ten seconds on
+			// the cluster that never started.
+			assert.equal(lingered < 5_000, true, `the process stayed up ${String(lingered)} ms after its last line`);
+		}
+	} finally {
+		rmSync(parent, { recursive: true, force: true });
+		await held.stop();
+	}
 });
