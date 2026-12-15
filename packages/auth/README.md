@@ -142,6 +142,7 @@ POST /api/session      { "email": "ada@example.com", "password": "..." }
   401 { "reasons": [{ "code": "password", ... }] }
   400 { "reasons": [{ "code": "email" | "password", ... }] }
   403 { "reasons": [{ "code": ..., ... }] }        a sign-up your refuseSignUp closed the door to
+  503 { "reasons": [{ "code": "busy", ... }] }     hashing is full, or another process made an account for the email this moment
   Set-Cookie: session=<token>; Path=/; HttpOnly; SameSite=Lax[; Secure][; Max-Age=...]
 
 DELETE /api/session
@@ -450,6 +451,11 @@ stays with the account. `Enter.afterTakeOver(listener)` hears the account's id e
 `enterConfirmed` takes one over, once its password and sessions have ended; `enterConfirmed` waits
 for every listener, one that rejects rejects it with the account already taken over, and the
 function it answers removes the listener. Clear there what your application keeps per account.
+
+**One address holds one account across processes** (design 335). The per-address queue is per
+process, so after writing a new account an admission looks for another with the address; one that
+finds one removes its own and answers `busy` (503 with `Retry-After: 1` on the route). Two that
+find each other both give up, and the next try finds one or none.
 
 ## The client half
 

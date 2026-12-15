@@ -242,6 +242,7 @@ superseded it.
 | A session's connections | `auth/Session` keeps each signed-in connection's `close` through the `connection` hook, and `revoke` and `revokeAll` call it, in the process that ran them; every `checkMs` each process closes those whose session is over, wherever it ended | 323, 333 |
 | A session's password | A session carries the mark of the stored password text it was checked against, and is over once the account's is another; the kept session of `revokeAll` takes the new one | 332 |
 | A take-over | `enterConfirmed` tells `afterTakeOver` listeners of an account it took over; what the account kept is the application's to clear | 334 |
+| One account an address | A new account looks for another with its address once written, and gives way when it finds one | 335 |
 | What a token is stored as | A session or link document is named by the SHA-256 of its token; the cookie, the mail and the context carry the token; a name written before that is still read, and a session under one is moved | 324 |
 | Nosniff | Every answer from static and from the server carries `X-Content-Type-Options: nosniff` | 276 |
 

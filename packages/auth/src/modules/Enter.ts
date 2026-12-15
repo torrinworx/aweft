@@ -82,8 +82,9 @@ type Confirmed = Admitted | { readonly user: string; readonly created: false; re
 export interface Enter {
 	readonly public: true;
 	/**
-	 * Sign in, or sign up when nobody has the email. Refuses a wrong password. The `mark` it answers
-	 * is what `auth/Session`'s `issue` takes (design 332).
+	 * Sign in, or sign up when nobody has the email. Refuses a wrong password, and answers busy when
+	 * another process made an account for the email at the same moment (design 335). The `mark` it
+	 * answers is what `auth/Session`'s `issue` takes (design 332).
 	 */
 	enter(email: string, password: string): Promise<Admitted>;
 	/**
@@ -106,7 +107,8 @@ export interface Enter {
 	 *   email: the confirmed address
 	 *   by: the name the other party gave, and the request's context
 	 *
-	 * Returns: `{ user, created, mark }`, or `{ refused }` with the one reason `refuseSignUp` answered.
+	 * Returns: `{ user, created, mark }`, or `{ refused }` with the one reason `refuseSignUp` answered,
+	 * or `busy` when another process made an account for the address at the same moment (design 335).
 	 *
 	 * Example:
 	 *   const outcome = await Enter.enterConfirmed('ada@example.com', { name: 'Ada', context });
@@ -171,6 +173,18 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 	let hashing = 0;
 	const listeners = new Set<(user: string) => unknown>();
 	const takeOvers = new Set<(user: string) => unknown>();
+	const BUSY: Refusal = { code: 'busy', message: 'an account for this address was being made at the same moment; try again' };
+
+	// Two processes over one store each queue only their own admissions, so both can miss an address
+	// and make an account for it. Each looks again once its own is written. One that finds another
+	// removes its own, before anything is granted, and answers busy: whichever looked first may stay,
+	// so at most one account holds the address (design 335).
+	const sole = async (email: string, id: string): Promise<boolean> => {
+		const hits = await store.find({ where: [{ field: 'email', op: 'eq', value: normalEmail(email) }] });
+		if (!hits.some((hit) => hit.doc.startsWith('user:') && hit.doc !== userDoc(id))) return true;
+		await store.remove(userDoc(id));
+		return false;
+	};
 
 	// The two checks that cost nothing, before anything is counted or hashed.
 	const shapeOf = (password: unknown): Refusal | undefined => {
@@ -207,6 +221,7 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 			});
 			await store.settled(handle);
 			await store.close(handle);
+			if (!(await sole(email, id))) return { refused: [BUSY] };
 			await Roles.first(id);
 			await Roles.grant(id, VERIFIED);
 			return { user: id, created: true, mark: markOf('') };
@@ -249,6 +264,7 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 			});
 			await store.settled(handle);
 			await store.close(handle);
+			if (!(await sole(email, id))) return { refused: [BUSY] };
 			await Roles.first(id);
 			return { user: id, created: true, mark: markOf(hash) };
 		}
@@ -352,7 +368,9 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 				}
 				// Outside the hashing count, so a slow mailer never turns someone else's sign-in away as busy.
 				if ('created' in outcome && outcome.created) await hear(outcome.user);
-				if ('refused' in outcome) return json(401, { reasons: outcome.refused });
+				if ('refused' in outcome) {
+					return outcome.refused[0] === BUSY ? json(503, { reasons: outcome.refused }, { 'retry-after': '1' }) : json(401, { reasons: outcome.refused });
+				}
 				perEmail.clear(key);
 				const token = await Session.issue(outcome.user, outcome.mark);
 				return json(outcome.created ? 201 : 200, { user: outcome.user, created: outcome.created }, {

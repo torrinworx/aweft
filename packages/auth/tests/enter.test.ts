@@ -430,3 +430,68 @@ test('a sign-in checked against the old password whose session is written after 
 	await session.stop();
 	await base.stop();
 });
+
+test('two processes over one store leave at most one account for an address, and answer busy for the one they gave up (design 335)', async () => {
+	const base = newStore();
+	// Each process writes its account before either looks for the other.
+	let written = 0;
+	let bothWritten!: () => void;
+	const barrier = new Promise<void>((done) => { bothWritten = done; });
+	const store = new Proxy(base, {
+		get: (target, key) => {
+			if (key === 'settled') {
+				return async (handle: { root: unknown }) => {
+					await target.settled(handle as never);
+					if (typeof (handle.root as { email?: unknown }).email === 'string' && (written += 1) <= 2) {
+						if (written === 2) bothWritten();
+						await barrier;
+					}
+				};
+			}
+			const value = Reflect.get(target, key) as unknown;
+			return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+		},
+	}) as Store;
+	const [one, two] = [await module<Enter>('Enter', store, { 'auth/Session': stubSession().session }), await module<Enter>('Enter', store, { 'auth/Session': stubSession().session })];
+	const answers = await Promise.all([one.instance.enter('twin@example.com', 'password one'), two.instance.enter('twin@example.com', 'password two')]);
+	const accounts = (await base.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).filter((hit) => hit.doc.startsWith('user:'));
+	assert.equal(accounts.length, 0, 'both saw the other, so both gave up');
+	assert.deepEqual(answers.map((answer) => 'refused' in answer && answer.refused[0]!.code), ['busy', 'busy']);
+
+	// Tried again, with nobody else at the door, the address gets its one account.
+	const again = await one.instance.enter('twin@example.com', 'password one');
+	assert.ok('user' in again && again.created);
+	assert.equal((await base.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).filter((hit) => hit.doc.startsWith('user:')).length, 1);
+	await base.stop();
+});
+
+test('the route answers a sign-up given up for another process\'s account with 503 and Retry-After (design 335)', async () => {
+	const base = newStore();
+	const { session } = stubSession();
+	// Another process wrote an account for the address just after this one looked it up.
+	const store = new Proxy(base, {
+		get: (target, key) => {
+			if (key === 'settled') {
+				return async (handle: { root: unknown }) => {
+					await target.settled(handle as never);
+					const root = handle.root as { email?: unknown };
+					if (root.email === 'twin@example.com' && (await target.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).length === 1) {
+						const rival = await target.open('user:rival');
+						Object.assign(rival.root as object, { email: 'twin@example.com', name: null, password: '', emailVerified: false, createdAt: 1, modifiedAt: 1 });
+						await target.settled(rival);
+						await target.close(rival);
+					}
+				};
+			}
+			const value = Reflect.get(target, key) as unknown;
+			return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+		},
+	}) as Store;
+	const { instance: enter } = await module<Enter>('Enter', store, { 'auth/Session': session });
+	const answer = await enter.routes['POST /api/session']!(jsonRequest('/api/session', 'POST', { email: 'twin@example.com', password: 'password one' }), { user: null, session: null, address: '1.1.1.1' });
+	assert.equal(answer.status, 503);
+	assert.equal(answer.headers.get('retry-after'), '1');
+	assert.equal(((await answer.json()) as { reasons: { code: string }[] }).reasons[0]!.code, 'busy');
+	assert.deepEqual((await base.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).map((hit) => hit.doc), ['user:rival'], 'its own account is gone, the other stays');
+	await base.stop();
+});
