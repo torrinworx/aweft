@@ -382,3 +382,20 @@ test('a fault handler that throws on close stops nothing else, and its error is 
 
 	await server.stop();
 });
+
+// The page trusts its server, so the link's bounds on unpaired opens do not apply to it (design 337).
+test('a server that shares more names on the connection than a link holds unpaired reaches the page with every one', async () => {
+	const names = Array.from({ length: 70 }, (_, n) => `topic:${String(n)}:${'x'.repeat(300)}`);
+	const { handlers } = await serverOf({
+		'app/Many': instance(() => ({
+			connection: (connection: Connection<unknown>) => {
+				for (const [n, name] of names.entries()) connection.link.share(name, createObject({ n }), open);
+			},
+		})),
+	});
+	const client = createClient({ url: 'ws://app.test/', open: dialer(handlers).open });
+	await after(50);
+	const docs = await Promise.all(names.map((name) => client.share<{ n: number }>(name).ready));
+	assert.deepEqual(docs.map((doc) => doc.n), names.map((_, n) => n));
+	client.close();
+});

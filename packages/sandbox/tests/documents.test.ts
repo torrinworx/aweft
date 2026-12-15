@@ -222,3 +222,14 @@ test('the route document crosses only with a page, and the host refuses a room w
 		(e) => reasonOf(e) === 'malformed',
 	);
 });
+
+// The room trusts its host, so the link's bounds on unpaired opens do not apply to it (design 337).
+test('a host that names more documents than a link holds unpaired has every one arrive in the room', async () => {
+	const make = held();
+	const documents = Object.fromEntries(Array.from({ length: 70 }, (_, n) => [`doc${String(n)}`, createObject<Record<string, unknown>>({ n })]));
+	const sandbox = await createSandbox({ runner: make.runner, modules: document({}), grants: grantsOf(), documents });
+	const room = await entered(make);
+	const copies = await Promise.all(Object.keys(documents).map((name) => room.share<{ n: number }>(name).ready));
+	assert.deepEqual(copies.map((copy) => copy.n), Object.values(documents).map((doc) => doc.n));
+	await sandbox.stop();
+});

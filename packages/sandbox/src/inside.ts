@@ -100,7 +100,10 @@ const namesOf = (value: unknown, what: string): string[] => {
 export const enter = async (channel: Channel, options: InsideOptions = {}): Promise<Entered> => {
 	// No end of this link reads a refusal, so it keeps no sent commit: each one holds a whole
 	// call's text in its undo, and a room reading large pages would hold every one until it ends.
-	const link = connect(channel, { window: 0 });
+	// The host opens every document it names at once and the room shares each when a module asks,
+	// so the room holds the host's opens unbounded: the bounds guard an end from one it does not
+	// trust, and the room trusts its host (design 337).
+	const link = connect(channel, { window: 0, waiting: Infinity, nameBytes: Infinity });
 	const [modules, room, calls] = await Promise.all([
 		link.share<Record<string, unknown>>('modules').ready,
 		link.share<RoomDocument>('room').ready,
