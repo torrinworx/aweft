@@ -1,8 +1,10 @@
 // auth/Session: sessions as documents, the cookie, who a request is (design 074), the
 // sweep that removes a session once it has been over for `keep` days (design 275), and the
-// closing of a session's open connections when it ends (design 323). A session's document is
-// named by the hash of its token, and one the version before wrote under the token itself is
-// still read, and moved (design 324).
+// closing of a session's open connections when it ends (design 323), here or in another process
+// (design 333). A session's document is named by the hash of its token, and one the version before
+// wrote under the token itself is still read, and moved (design 324). A session is tied to the
+// password it was issued against, and ends when the account's password is no longer that one
+// (design 332).
 
 import { codecError } from '@aweftjs/codec';
 import { atomic } from '@aweftjs/core';
@@ -12,9 +14,10 @@ import type { Connection, Ending, Identified, Peer } from '@aweftjs/server';
 import { type AuthContext, userOf } from '../context.ts';
 import { cookiesOf, setCookie } from '../cookie.ts';
 import { json, storeOf } from '../props.ts';
+import { markNow } from '../mark.ts';
 import { hashToken, isToken, mintToken } from '../token.ts';
 
-export const defaults = { cookie: 'session', keep: 30, sweepMs: 3_600_000 };
+export const defaults = { cookie: 'session', keep: 30, sweepMs: 3_600_000, checkMs: 60_000 };
 
 /** What a `session:<hash>` document holds. */
 export interface SessionDocument extends Record<string, unknown> {
@@ -23,12 +26,20 @@ export interface SessionDocument extends Record<string, unknown> {
 	expires: number | null;
 	status: 'active' | 'revoked';
 	createdAt: number;
+	/** The mark of the password it was issued against (design 332). Absent on one issued before marks, which is given the mark of the moment it is first read. */
+	mark?: string;
 }
 
 export interface Session {
 	readonly public: true;
-	/** Mint a session for a user. Returns its token, which is the cookie's value. */
-	issue(user: string): Promise<string>;
+	/**
+	 * Mint a session for a user, tied to the password `mark` names: the `mark` that `auth/Enter`
+	 * answered for the sign-in, or, left out, the user's password as it stands now (design 332).
+	 * Returns its token, which is the cookie's value.
+	 */
+	issue(user: string, mark?: string): Promise<string>;
+	/** The user a token's session is live for: not ended, not expired, and its password still the account's. Null otherwise (design 332). */
+	live(token: string): Promise<string | null>;
 	/** End a session and close the connections this process holds for it. True when it was active. */
 	revoke(token: string): Promise<boolean>;
 	/** End every active session of a user but the one named, closing their connections. Returns how many it ended. */
@@ -68,8 +79,12 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 	if (typeof config.sweepMs !== 'number' || !(config.sweepMs > 0) || config.sweepMs > MAX_TIMER) {
 		throw refuse(`sweepMs ${JSON.stringify(config.sweepMs)}`, 'Set sweepMs to a positive number of milliseconds, at most 2147483647.');
 	}
+	if (typeof config.checkMs !== 'number' || !(config.checkMs > 0) || config.checkMs > MAX_TIMER) {
+		throw refuse(`checkMs ${JSON.stringify(config.checkMs)}`, 'Set checkMs to a positive number of milliseconds, at most 2147483647.');
+	}
 	const keep = config.keep;
 	const sweepMs = config.sweepMs;
+	const checkMs = config.checkMs;
 	const doc = (token: string): string => `session:${hashToken(token)}`;
 	// What the version before design 324 named a session by. Read for the move, never written.
 	const plain = (token: string): string => `session:${token}`;
@@ -87,10 +102,10 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 	const live = (session: SessionDocument | undefined): session is SessionDocument =>
 		session !== undefined && session.status === 'active' && (session.expires === null || session.expires > Date.now());
 
-	// Every signed-in connection this process holds, beside the hash of its session's token. One
-	// set, walked on a revoke, so a session with no connection left has nothing left here either
-	// (design 323).
-	const open = new Set<{ readonly session: string; close(): void }>();
+	// Every signed-in connection this process holds, beside its session's token and that token's
+	// hash. One set, walked on a revoke and by the check, so a session with no connection left has
+	// nothing left here either (designs 323, 333).
+	const open = new Set<{ readonly token: string; readonly session: string; close(): void }>();
 	const drop = (session: string): void => {
 		for (const held of [...open]) if (held.session === session) held.close();
 	};
@@ -128,13 +143,34 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 		return read(doc(token));
 	};
 
-	const issue = async (user: string): Promise<string> => {
+	// The session a token names, when it is live and still tied to the account's password. One
+	// issued before marks is tied now, to the password as it stands: a change that lands meanwhile
+	// either wrote first, and this reads the new mark and the change's revoke ends the session, or
+	// wrote after, and the old mark no longer matches (design 332).
+	const current = async (token: string): Promise<SessionDocument | undefined> => {
+		const session = await sessionOf(token);
+		if (!live(session)) return undefined;
+		const now = await markNow(store, session.user);
+		if (session.mark === undefined) {
+			const handle = await store.open(doc(token));
+			const held = handle.root as SessionDocument;
+			if (held.mark === undefined) atomic(() => { held.mark = now; });
+			const mark = held.mark;
+			await store.settled(handle);
+			await store.close(handle);
+			return mark === now ? session : undefined;
+		}
+		return session.mark === now ? session : undefined;
+	};
+
+	const issue = async (user: string, mark?: string): Promise<string> => {
 		const token = mintToken();
+		const tied = mark ?? await markNow(store, user);
 		const handle = await store.open(doc(token));
 		const now = Date.now();
 		atomic(() => {
 			Object.assign(handle.root, {
-				user, expires: sessionMs === undefined ? null : now + sessionMs, status: 'active', createdAt: now,
+				user, expires: sessionMs === undefined ? null : now + sessionMs, status: 'active', createdAt: now, mark: tied,
 			} satisfies SessionDocument);
 		});
 		await store.settled(handle);
@@ -179,7 +215,9 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 
 	// The `user` path is declared for every document, so the answer is filtered to this
 	// battery's own sessions; `end` says which of them were still active. A stored name is a
-	// hash, or a token when the version before wrote it, and `except` is a token either way.
+	// hash, or a token when the version before wrote it, and `except` is a token either way. The
+	// kept session is tied to the password as it now stands, since every caller that keeps one
+	// has just set it (design 332).
 	const revokeAll = async (user: string, except?: string): Promise<number> => {
 		const kept = except === undefined ? undefined : hashToken(except);
 		let ended = 0;
@@ -194,6 +232,14 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 			if (await end(name)) ended += 1;
 			drop(held);
 		}
+		const keptOne = except === undefined ? undefined : await sessionOf(except);
+		if (except !== undefined && live(keptOne) && keptOne.user === user) {
+			const handle = await store.open(doc(except));
+			const mark = await markNow(store, user);
+			atomic(() => { (handle.root as SessionDocument).mark = mark; });
+			await store.settled(handle);
+			await store.close(handle);
+		}
 		return ended;
 	};
 
@@ -205,8 +251,8 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 		const address = peer?.address;
 		for (const token of cookiesOf(request, cookie)) {
 			if (!isToken(token)) continue;
-			const session = await sessionOf(token);
-			if (!live(session)) continue;
+			const session = await current(token);
+			if (session === undefined) continue;
 			return { context: { user: session.user, session: token, address } };
 		}
 		// A fresh object each time: the server hands the same reference to every hook and event
@@ -254,9 +300,28 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 	const timer = setInterval(() => { void sweep().catch(() => undefined); }, sweepMs);
 	timer.unref?.();
 
+	// A session can end in another process over the same store, or when its account's password
+	// changes there, and nothing tells this one. So every `checkMs` each connection held here is
+	// read again, and one whose session is over is closed (design 333). One walk at a time.
+	let checking = false;
+	const check = async (): Promise<void> => {
+		if (checking) return;
+		checking = true;
+		try {
+			for (const held of [...open]) {
+				if (open.has(held) && await current(held.token).catch(() => undefined) === undefined) held.close();
+			}
+		} finally {
+			checking = false;
+		}
+	};
+	const checker = setInterval(() => { void check(); }, checkMs);
+	checker.unref?.();
+
 	return {
 		public: true,
 		issue,
+		live: async (token) => (isToken(token) ? (await current(token))?.user ?? null : null),
 		revoke,
 		revokeAll,
 		whoIs,
@@ -266,12 +331,12 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 		call: (_args, context) => ({ user: userOf(context) }),
 		connection: async ({ context, close }) => {
 			if (context.session === null) return undefined;
-			const held = { session: hashToken(context.session), close };
+			const held = { token: context.session, session: hashToken(context.session), close };
 			open.add(held);
 			// The session can end between the handshake that read it and this hook. Kept first and
 			// read second, so either the revoke finds the connection or this read finds the revoke.
 			// A read that throws ends the connection in the server, which is handed no ending to run.
-			const still = await (async () => live(await read(doc(context.session!)) ?? await read(plain(context.session!))))().catch((error: unknown) => {
+			const still = await current(context.session).then((session) => session !== undefined, (error: unknown) => {
 				open.delete(held);
 				throw error;
 			});
@@ -283,7 +348,7 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 			return () => { open.delete(held); };
 		},
 		sweep,
-		stop: async () => { clearInterval(timer); },
+		stop: async () => { clearInterval(timer); clearInterval(checker); },
 		routes: {
 			'DELETE /api/session': async (request, context) => {
 				if (context.session !== null) await revoke(context.session);

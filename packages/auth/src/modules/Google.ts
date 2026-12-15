@@ -133,7 +133,7 @@ export default ({ imports, config }: ModuleProps): Google => {
 				if (claims.email_verified !== true) return back(path, 'unverified', [cleared]);
 				const outcome = await Enter.enterConfirmed(claims.email, { name: typeof claims.name === 'string' ? claims.name : null, context });
 				if ('refused' in outcome) return back(path, outcome.refused[0]?.code ?? 'google', [cleared]);
-				const token = await Session.issue(outcome.user);
+				const token = await Session.issue(outcome.user, outcome.mark);
 				return back(path, null, [cleared, Session.setCookie(token, request)]);
 			},
 		},

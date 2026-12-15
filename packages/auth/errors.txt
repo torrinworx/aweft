@@ -15,6 +15,7 @@ invalid-config: Give refuseSignUp a function of the sign-up answering a refusal 
 invalid-config: Give that setting a number above zero.
 invalid-config: Give that setting some text.
 invalid-config: Give url a function of the token answering the address of the page that takes it: (token) => `https://app.example/verify?token=${token}`.
+invalid-config: Set checkMs to a positive number of milliseconds, at most 2147483647.
 invalid-config: Set keep to a positive number of days.
 invalid-config: Set sessionMs to a positive number of milliseconds, or leave it out.
 invalid-config: Set sweepMs to a positive number of milliseconds, at most 2147483647.

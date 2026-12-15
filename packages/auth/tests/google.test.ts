@@ -217,15 +217,17 @@ test('a confirmed address takes over an account nobody had proved: its password 
 	assert.equal(await roles.may(made.user, 'verified'), true);
 
 	// Proved once, the account is its holder's: a password she sets and her sessions outlive the next Google sign-in.
+	// A session is tied to the password it was issued against (design 332), so hers is issued again once she has one.
 	const handle = await store.open(`user:${made.user}`);
 	const own = await hashPassword('her own password');
 	atomic(() => { (handle.root as UserDocument).password = own; });
 	await store.settled(handle);
 	await store.close(handle);
+	const kept = await session.issue(made.user);
 	const again = await start(google);
 	await callback(google, { code: 'c', state: again.state }, flowValue(again.cookie));
-	assert.equal(await whoHolds(session, hers), made.user);
-	assert.deepEqual(await enter.enter('ada@example.com', 'her own password'), { user: made.user, created: false });
+	assert.equal(await whoHolds(session, kept), made.user);
+	assert.deepEqual(await enter.enter('ada@example.com', 'her own password'), { user: made.user, created: false, mark: createHash('sha256').update(own).digest('base64url') });
 	await store.stop();
 });
 
@@ -303,5 +305,46 @@ test('two confirmed admissions of one address at once make one account', async (
 	assert.ok('user' in a && 'user' in b);
 	assert.equal(a.user, b.user);
 	assert.deepEqual([a.created, b.created], [true, false]);
+	await store.stop();
+});
+
+test('a take-over is heard once, with the account, and nothing else is: not a sign-in to a proven account, a new account or a password sign-in (design 334)', async () => {
+	const { store, enter, roles } = await rig();
+	const heard: string[] = [];
+	const off = enter.afterTakeOver((user) => { heard.push(user); });
+	const made = await enter.enter('ada@example.com', 'the stranger chose this');
+	assert.ok('user' in made);
+	await enter.enter('ada@example.com', 'the stranger chose this');
+	assert.deepEqual(heard, [], 'a password sign-in is no take-over');
+
+	const taken = await enter.enterConfirmed('ada@example.com', { name: 'Ada', context: CONTEXT });
+	assert.ok('user' in taken && taken.created === false);
+	assert.equal(taken.mark, createHash('sha256').update('').digest('base64url'), 'the session it issues is tied to the emptied password');
+	assert.deepEqual(heard, [made.user]);
+	await enter.enterConfirmed('ada@example.com', { name: 'Ada', context: CONTEXT });
+	assert.deepEqual(heard, [made.user], 'a proven account is signed in, not taken over again');
+	await enter.enterConfirmed('new@example.com', { name: 'New', context: CONTEXT });
+	assert.deepEqual(heard, [made.user], 'a new account is a sign-up');
+
+	off();
+	const second = await enter.enter('bo@example.com', 'the stranger chose this');
+	assert.ok('user' in second);
+	await enter.enterConfirmed('bo@example.com', { context: CONTEXT });
+	assert.deepEqual(heard, [made.user], 'a removed listener hears nothing');
+
+	// A listener that fails leaves the account unproved, so the next confirmed sign-in takes it over again.
+	const failing = enter.afterTakeOver(() => { throw new Error('the profile could not be cleared'); });
+	const again: string[] = [];
+	enter.afterTakeOver((user) => { again.push(user); });
+	const third = await enter.enter('cy@example.com', 'the stranger chose this');
+	assert.ok('user' in third);
+	await assert.rejects(enter.enterConfirmed('cy@example.com', { context: CONTEXT }), /the profile could not be cleared/);
+	const left = await userOf(store, third.user);
+	assert.deepEqual([left.password, left.emailVerified], ['', false], 'the stranger is out, and the account is not yet the holder\'s');
+	assert.equal(await roles.may(third.user, 'verified'), false);
+	failing();
+	await enter.enterConfirmed('cy@example.com', { context: CONTEXT });
+	assert.deepEqual(again, [third.user, third.user], 'the next confirmed sign-in took it over again, and every listener heard it again');
+	assert.equal((await userOf(store, third.user)).emailVerified, true);
 	await store.stop();
 });

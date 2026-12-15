@@ -124,7 +124,7 @@ which take the store and run in any process:
 import { errors, prune, visit, visits } from '@aweftjs/logs';
 
 const seen = await visit(store, id);                          // one timeline, entries in time order
-const theirs = await visits(store, { user, since });          // matches, newest first; each id is `visit:<id>`
+const theirs = await visits(store, { user, since });          // matches, newest first; each id is `visit:<id>`, and only visit documents count (design 336)
 const top = await errors(store, { since });                   // messages grouped, most seen first
 await prune(store, Date.now() - 30 * 86_400_000);             // drop what is older than 30 days
 ```
@@ -199,4 +199,4 @@ its gate rule, the way it writes any private module.
   console back on `stop`.
 
 The design notes are 259 (the `skip(Infinity)` wildcard), 260 (the `observe` hook on `server`),
-261 (this battery) and 326 (the cap on new visits per address).
+261 (this battery), 326 (the cap on new visits per address) and 336 (a visit is a visit document).
