@@ -275,6 +275,12 @@ which is also how two applications share one database. **The throwaway owns ever
 out** and ends them all in `stop`, so do not end one yourself: `pg` throws "Called end on pool more
 than once" for the second call, and that throw is its, not this package's.
 
+The cluster never waits for the disk: `initdb` runs with `--no-sync`, and the server with `fsync`,
+`synchronous_commit` and `full_page_writes` off. It is deleted when the run ends, so a crash loses
+nothing anyone keeps. A query gets the same rows as on a cluster that syncs; what differs is those
+settings as `SHOW` reads them, and a write makes less WAL without full page images. Do not use it
+for data you want back.
+
 Test files that run at once in separate processes can each start one. A cluster that finds its
 port already taken by another is started again on a fresh port, and the start that lost leaves
 nothing behind: no directory, and no wait when the process exits.
