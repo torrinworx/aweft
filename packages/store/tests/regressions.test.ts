@@ -149,6 +149,11 @@ test('re-attaching a swept observable is heard as a document that stopped saving
 	(board.root as Doc).child = child;
 	await new Promise((done) => { setTimeout(done, 5); });
 	assert.deepEqual(heard, ['board detached-elsewhere']);
+	// Attached again after the failure: the document already stopped saving, and is not heard twice.
+	delete (board.root as Doc).child;
+	(board.root as Doc).child = child;
+	await new Promise((done) => { setTimeout(done, 5); });
+	assert.deepEqual(heard, ['board detached-elsewhere']);
 });
 
 test('with no handler a failed write is written to the console by name, and a handler that throws is raised on a fresh task', () => {
