@@ -46,9 +46,9 @@ naming `notify/Send`.
 | module | public | what it does |
 |---|---|---|
 | `auth/Gate` | | `identify` reads the session cookie; `access` allows a module that declares `public: true` to anyone, one that declares `needs` to a signed-in user holding the name, and any other module only to a signed-in user |
-| `auth/Session` | yes | `issue(user)`, `revoke(token)`, `revokeAll(user, except?)`, `whoIs(request)`, `setCookie(token, request)`, a `call` answering `{ user }` for the asking connection, a `connection` hook that closes a session's sockets when it ends, and `DELETE /api/session` |
+| `auth/Session` | yes | `issue(user, mark?)`, `live(token)`, `revoke(token)`, `revokeAll(user, except?)`, `whoIs(request)`, `setCookie(token, request)`, a `call` answering `{ user }` for the asking connection, a `connection` hook that closes a session's sockets when it ends, and `DELETE /api/session` |
 | `auth/Roles` | | `may(user, name)`, `grant(user, ...names)`, `revoke(user, ...names)`, `names(user)`; shares `roles:<user>` read-only under the topic `roles` on each connection and offers it again to every later share of the topic (a page that reconnects shares it twice), and a `call` answering the `implies` table |
-| `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `POST /api/session` does the first and sets the cookie |
+| `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email, and answers the `mark` its session is issued with; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `POST /api/session` does the first and sets the cookie |
 | `auth/Check` | yes | `exists(email)`, and a `call` answering `{ exists }` for `{ email }` |
 | `auth/State` | | shares `state:<user>` from the store on the connection, under the topic `state` |
 
@@ -174,6 +174,19 @@ terminates TLS, start the Node listener with `forwarded: true` so the scheme com
 `x-forwarded-proto`. Where the site is served over TLS, name the cookie `__Host-session`: a
 browser then refuses to take it from anywhere else, and refuses it over plain HTTP, which is
 why that is not the name it ships with.
+
+**A session is tied to the password it was issued against** (design 332). Its document carries
+`mark`, the SHA-256 of the account's stored password text when the password was checked, and
+every `whoIs`, every `connection` hook and `live(token)` compare it with the account's present
+one. A change, a reset and a confirmed take-over each write that text, so every session issued
+against the old one is over, including one a sign-in wrote a moment after the change: its
+password was checked before. The sign-in route and Google hand `issue` the `mark` the admission
+answered; `issue(user)` with none ties the session to the password as it stands, which is right
+for a sign-in another party vouched for. `revokeAll(user, except)` ties the kept session to the
+password as it now stands, so the person who changed it stays signed in. A session issued before
+marks is tied to the password the first time it is read. An application that rewrites `password`
+itself ends every session of the person. `live(token)` answers the user a session is live for, or
+null, for a module that must know at the moment it acts.
 
 **Ending a session closes its open connections** (design 323). `revoke(token)` closes every
 socket this process holds for that session, and `revokeAll(user, except?)` those of every session

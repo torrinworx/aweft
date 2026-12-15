@@ -1,7 +1,10 @@
 // auth/Session: sessions as documents, the cookie, and who a request is (design 074).
 
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+
+import { atomic } from '@aweftjs/core';
 
 import { createStore, memoryDriver } from '@aweftjs/store';
 import type { Connection, GatedLink } from '@aweftjs/server';
@@ -338,7 +341,7 @@ test('a session stored under its token is honoured by whoIs, and afterwards exis
 
 	assert.deepEqual(await who(session, token), { user: 'u_ada', session: token, address: undefined }, 'nobody is signed out by the move to hashed names');
 	assert.equal(await store.head(`session:${token}`), 0, 'the plain document is gone');
-	assert.deepEqual(await fieldsOf(store, stored('session', token)), active('u_ada'), 'and the hashed one holds the same fields');
+	assert.deepEqual(await fieldsOf(store, stored('session', token)), { ...active('u_ada'), mark: textMark('') }, 'and the hashed one holds the same fields, tied now to the password as it stands (design 332)');
 	assert.deepEqual(await who(session, token), { user: 'u_ada', session: token, address: undefined }, 'found by its hash from then on');
 	await stop();
 	await store.stop();
@@ -468,6 +471,85 @@ test('a revoke that lands on the plain document while it is being moved is carri
 	assert.equal(await store.head(`session:${token}`), 0, 'the move finished');
 	assert.equal((await fieldsOf(store, stored('session', token)))!.status, 'revoked', 'and what it left is over');
 	assert.deepEqual(await who(session, token), anonymous);
+	await stop();
+	await store.stop();
+});
+
+// --- a session is tied to the password it was issued against (design 332) ----------------------
+
+// The mark of a stored password text, worked out here with Node's own hash.
+const textMark = (text: string): string => createHash('sha256').update(text).digest('base64url');
+
+/** Write a user document holding `password` as its stored text, as a sign-up, a change or a reset does. */
+const writeUser = async (store: Store, user: string, password: string): Promise<void> => {
+	const handle = await store.open(`user:${user}`);
+	atomic(() => { Object.assign(handle.root, { email: `${user}@example.com`, name: null, password, emailVerified: false, createdAt: 1, modifiedAt: 1 }); });
+	await store.settled(handle);
+	await store.close(handle);
+};
+
+test('a session is tied to the password it was issued against, and a new one ends it whenever the session was written (design 332)', async () => {
+	const store = newStore();
+	const { instance: session, stop } = await module<Session>('Session', store);
+	await writeUser(store, 'u_ada', 'stored-1');
+	const asItStands = await session.issue('u_ada');
+	const checked = await session.issue('u_ada', textMark('stored-1'));
+	assert.equal((await fieldsOf(store, stored('session', asItStands)))!.mark, textMark('stored-1'), 'left out, the mark is the password as it stands');
+	assert.equal((await who(session, checked)).user, 'u_ada');
+	assert.equal(await session.live(checked), 'u_ada');
+
+	// A change writes the new text. Nothing is revoked here: the mark alone ends both.
+	await writeUser(store, 'u_ada', 'stored-2');
+	assert.deepEqual(await who(session, asItStands), anonymous);
+	assert.deepEqual(await who(session, checked), anonymous);
+	assert.equal(await session.live(checked), null);
+	// A sign-in checked against the old text, whose session is written only now, is over as it is written.
+	const late = await session.issue('u_ada', textMark('stored-1'));
+	assert.deepEqual(await who(session, late), anonymous);
+	const fresh = await session.issue('u_ada', textMark('stored-2'));
+	assert.equal((await who(session, fresh)).user, 'u_ada');
+	assert.equal(await session.live(fresh), 'u_ada');
+	assert.equal(await session.live('not a token'), null);
+	assert.equal(await session.live(someToken()), null, 'a token that names no session');
+	await session.revoke(fresh);
+	assert.equal(await session.live(fresh), null, 'a revoked session');
+	await stop();
+	await store.stop();
+});
+
+test('a session issued before marks is tied to the password as it stands the first time it is read (design 332)', async () => {
+	const store = newStore();
+	const { instance: session, stop } = await module<Session>('Session', store);
+	await writeUser(store, 'u_bo', 'stored-1');
+	const token = someToken();
+	const handle = await store.open(stored('session', token));
+	atomic(() => { Object.assign(handle.root, active('u_bo')); });
+	await store.settled(handle);
+	await store.close(handle);
+	assert.equal((await fieldsOf(store, stored('session', token)))!.mark, undefined);
+
+	assert.equal((await who(session, token)).user, 'u_bo', 'it was live and stays live');
+	assert.equal((await fieldsOf(store, stored('session', token)))!.mark, textMark('stored-1'), 'and is tied now');
+	await writeUser(store, 'u_bo', 'stored-2');
+	assert.deepEqual(await who(session, token), anonymous, 'so the next password ends it');
+	await stop();
+	await store.stop();
+});
+
+test('revokeAll ties the kept session to the password it follows, ends the rest, and never ties another person\'s (design 332)', async () => {
+	const store = newStore();
+	const { instance: session, stop } = await module<Session>('Session', store);
+	await writeUser(store, 'u_cy', 'stored-1');
+	await writeUser(store, 'u_dee', 'dee-1');
+	const [kept, other] = [await session.issue('u_cy'), await session.issue('u_cy')];
+	const dee = await session.issue('u_dee');
+
+	await writeUser(store, 'u_cy', 'stored-2');
+	assert.equal(await session.revokeAll('u_cy', kept), 1);
+	assert.equal((await who(session, kept)).user, 'u_cy', 'the session that set the password stays');
+	assert.deepEqual(await who(session, other), anonymous);
+	assert.equal(await session.revokeAll('u_cy', dee), 1, 'another person\'s token named as the one to keep keeps nothing of u_cy');
+	assert.equal((await who(session, dee)).user, 'u_dee', 'and is not tied to u_cy\'s password');
 	await stop();
 	await store.stop();
 });

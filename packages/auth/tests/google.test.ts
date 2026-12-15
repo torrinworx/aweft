@@ -217,15 +217,17 @@ test('a confirmed address takes over an account nobody had proved: its password 
 	assert.equal(await roles.may(made.user, 'verified'), true);
 
 	// Proved once, the account is its holder's: a password she sets and her sessions outlive the next Google sign-in.
+	// A session is tied to the password it was issued against (design 332), so hers is issued again once she has one.
 	const handle = await store.open(`user:${made.user}`);
 	const own = await hashPassword('her own password');
 	atomic(() => { (handle.root as UserDocument).password = own; });
 	await store.settled(handle);
 	await store.close(handle);
+	const kept = await session.issue(made.user);
 	const again = await start(google);
 	await callback(google, { code: 'c', state: again.state }, flowValue(again.cookie));
-	assert.equal(await whoHolds(session, hers), made.user);
-	assert.deepEqual(await enter.enter('ada@example.com', 'her own password'), { user: made.user, created: false });
+	assert.equal(await whoHolds(session, kept), made.user);
+	assert.deepEqual(await enter.enter('ada@example.com', 'her own password'), { user: made.user, created: false, mark: createHash('sha256').update(own).digest('base64url') });
 	await store.stop();
 });
 
