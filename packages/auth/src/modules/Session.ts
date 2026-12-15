@@ -1,9 +1,10 @@
 // auth/Session: sessions as documents, the cookie, who a request is (design 074), the
 // sweep that removes a session once it has been over for `keep` days (design 275), and the
-// closing of a session's open connections when it ends (design 323). A session's document is
-// named by the hash of its token, and one the version before wrote under the token itself is
-// still read, and moved (design 324). A session is tied to the password it was issued against,
-// and ends when the account's password is no longer that one (design 332).
+// closing of a session's open connections when it ends (design 323), here or in another process
+// (design 333). A session's document is named by the hash of its token, and one the version before
+// wrote under the token itself is still read, and moved (design 324). A session is tied to the
+// password it was issued against, and ends when the account's password is no longer that one
+// (design 332).
 
 import { codecError } from '@aweftjs/codec';
 import { atomic } from '@aweftjs/core';
@@ -16,7 +17,7 @@ import { json, storeOf } from '../props.ts';
 import { markNow } from '../mark.ts';
 import { hashToken, isToken, mintToken } from '../token.ts';
 
-export const defaults = { cookie: 'session', keep: 30, sweepMs: 3_600_000 };
+export const defaults = { cookie: 'session', keep: 30, sweepMs: 3_600_000, checkMs: 60_000 };
 
 /** What a `session:<hash>` document holds. */
 export interface SessionDocument extends Record<string, unknown> {
@@ -78,8 +79,12 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 	if (typeof config.sweepMs !== 'number' || !(config.sweepMs > 0) || config.sweepMs > MAX_TIMER) {
 		throw refuse(`sweepMs ${JSON.stringify(config.sweepMs)}`, 'Set sweepMs to a positive number of milliseconds, at most 2147483647.');
 	}
+	if (typeof config.checkMs !== 'number' || !(config.checkMs > 0) || config.checkMs > MAX_TIMER) {
+		throw refuse(`checkMs ${JSON.stringify(config.checkMs)}`, 'Set checkMs to a positive number of milliseconds, at most 2147483647.');
+	}
 	const keep = config.keep;
 	const sweepMs = config.sweepMs;
+	const checkMs = config.checkMs;
 	const doc = (token: string): string => `session:${hashToken(token)}`;
 	// What the version before design 324 named a session by. Read for the move, never written.
 	const plain = (token: string): string => `session:${token}`;
@@ -97,10 +102,10 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 	const live = (session: SessionDocument | undefined): session is SessionDocument =>
 		session !== undefined && session.status === 'active' && (session.expires === null || session.expires > Date.now());
 
-	// Every signed-in connection this process holds, beside the hash of its session's token. One
-	// set, walked on a revoke, so a session with no connection left has nothing left here either
-	// (design 323).
-	const open = new Set<{ readonly session: string; close(): void }>();
+	// Every signed-in connection this process holds, beside its session's token and that token's
+	// hash. One set, walked on a revoke and by the check, so a session with no connection left has
+	// nothing left here either (designs 323, 333).
+	const open = new Set<{ readonly token: string; readonly session: string; close(): void }>();
 	const drop = (session: string): void => {
 		for (const held of [...open]) if (held.session === session) held.close();
 	};
@@ -295,6 +300,24 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 	const timer = setInterval(() => { void sweep().catch(() => undefined); }, sweepMs);
 	timer.unref?.();
 
+	// A session can end in another process over the same store, or when its account's password
+	// changes there, and nothing tells this one. So every `checkMs` each connection held here is
+	// read again, and one whose session is over is closed (design 333). One walk at a time.
+	let checking = false;
+	const check = async (): Promise<void> => {
+		if (checking) return;
+		checking = true;
+		try {
+			for (const held of [...open]) {
+				if (open.has(held) && await current(held.token).catch(() => undefined) === undefined) held.close();
+			}
+		} finally {
+			checking = false;
+		}
+	};
+	const checker = setInterval(() => { void check(); }, checkMs);
+	checker.unref?.();
+
 	return {
 		public: true,
 		issue,
@@ -308,7 +331,7 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 		call: (_args, context) => ({ user: userOf(context) }),
 		connection: async ({ context, close }) => {
 			if (context.session === null) return undefined;
-			const held = { session: hashToken(context.session), close };
+			const held = { token: context.session, session: hashToken(context.session), close };
 			open.add(held);
 			// The session can end between the handshake that read it and this hook. Kept first and
 			// read second, so either the revoke finds the connection or this read finds the revoke.
@@ -325,7 +348,7 @@ export default async ({ config, ...props }: ModuleProps): Promise<Session> => {
 			return () => { open.delete(held); };
 		},
 		sweep,
-		stop: async () => { clearInterval(timer); },
+		stop: async () => { clearInterval(timer); clearInterval(checker); },
 		routes: {
 			'DELETE /api/session': async (request, context) => {
 				if (context.session !== null) await revoke(context.session);

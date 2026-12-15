@@ -168,7 +168,7 @@ the way any module is configured, with a same-named file in your own source:
 export const config = { sessionMs: 30 * 24 * 3600 * 1000, cookie: 'session' };
 ```
 
-`sessionMs` that is not a positive number is refused when the module is made. `Secure` is on
+`sessionMs` that is not a positive number is refused when the module is made, as `checkMs` is. `Secure` is on
 the cookie whenever the request came over TLS as the listener sees it; behind a proxy that
 terminates TLS, start the Node listener with `forwarded: true` so the scheme comes from
 `x-forwarded-proto`. Where the site is served over TLS, name the cookie `__Host-session`: a
@@ -194,10 +194,12 @@ it ends, leaving the kept one's alone. So a password change drops the person's o
 a reset drops all of them, and `DELETE /api/session` drops the sockets of the session that
 asked, in every tab that shares the cookie. A page whose socket was closed comes back by itself
 through the client's reconnect, and `user` reads `null`. An anonymous connection is never
-closed. What this does not do: it closes only the connections of the process that ran the
-revoke, so with two processes over one store (two versions during a deploy) a socket held by
-the other stays open until it closes for another reason; and a session that reaches the end of
-its `sessionMs` is anonymous to the next request while a socket already open on it stays open.
+closed. **What another process ended is closed within a minute** (design 333): every `checkMs`
+(60 000) `auth/Session` reads again the session of each connection it holds, and closes one that
+is revoked, expired or no longer tied to its account's password, which covers two processes over
+one store (two versions during a deploy) and a session that reaches the end of its `sessionMs`.
+Until then such a socket stays open. That is two document reads per signed-in connection per
+`checkMs`.
 
 **A session that ended is swept.** `revoke` writes `expires` as the moment it happened, and
 `auth/Session` removes every session whose end is more than `keep` days ago (30), when the

@@ -553,3 +553,36 @@ test('revokeAll ties the kept session to the password it follows, ends the rest,
 	await stop();
 	await store.stop();
 });
+
+test('every checkMs a process closes the connections it holds whose session ended in another process or whose password changed (design 333)', async () => {
+	const store = newStore();
+	const { instance: here, stop: stopHere } = await module<Session>('Session', store, {}, { checkMs: 20 });
+	const { instance: there, stop: stopThere } = await module<Session>('Session', store, {}, { checkMs: 20 });
+	await writeUser(store, 'u_fay', 'fay-1');
+	const [ended, changed, kept] = [await here.issue('u_eve'), await here.issue('u_fay'), await here.issue('u_gus')];
+	// As the server does, a socket closed runs the ending its hook handed back.
+	const sockets = [['u_eve', ended], ['u_fay', changed], ['u_gus', kept]].map(([user, token]) => {
+		let closed = 0;
+		let ending: (() => void) | undefined;
+		const handed: Connection<AuthContext> = { link: {} as GatedLink, request: request('/ws'), context: { user: user!, session: token!, address: undefined }, close: () => { closed += 1; ending?.(); } };
+		return { handed, closed: () => closed, ended: (end: unknown) => { ending = end as () => void; } };
+	});
+	for (const socket of sockets) socket.ended(await here.connection(socket.handed));
+
+	assert.equal(await there.revoke(ended), true, 'the other process ends it, and this one is not told');
+	await writeUser(store, 'u_fay', 'fay-2');
+	assert.deepEqual(sockets.map((one) => one.closed()), [0, 0, 0], 'nothing closed by the writes themselves');
+	await new Promise((done) => { setTimeout(done, 120); });
+	assert.deepEqual(sockets.map((one) => one.closed()), [1, 1, 0], 'the two that are over are closed, the live one is not');
+	await stopHere();
+	await stopThere();
+	await store.stop();
+});
+
+test('checkMs that is not a positive number a timer can hold is refused when the module is made', async () => {
+	const store = newStore();
+	for (const checkMs of [0, -1, Number.NaN, '1000', 2_147_483_648]) {
+		await assert.rejects(module<Session>('Session', store, {}, { checkMs }), /invalid-config: auth\/Session was given checkMs/, String(checkMs));
+	}
+	await store.stop();
+});

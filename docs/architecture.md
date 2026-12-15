@@ -239,7 +239,7 @@ superseded it.
 | A drawing from a URL | Refused when it can run or reach out; the resolver throws `unsafe-body` naming the icon | 274 |
 | Sign-in bounded | Attempts per email and per address, hashes in flight, a password of eight to 256 characters of any composition, `refusePassword` for a list; a session that ended is swept after `keep` days; the gate hands the address on | 275 |
 | Whose link it is | `POST /api/verify` takes a verification link only for a request signed in as the link's account; anyone else hears 401 `sign-in` with the account's address and the link stays live; `confirm` from a module asks for no session | 322 |
-| A session's connections | `auth/Session` keeps each signed-in connection's `close` through the `connection` hook, and `revoke` and `revokeAll` call it, in the process that ran them | 323 |
+| A session's connections | `auth/Session` keeps each signed-in connection's `close` through the `connection` hook, and `revoke` and `revokeAll` call it, in the process that ran them; every `checkMs` each process closes those whose session is over, wherever it ended | 323, 333 |
 | A session's password | A session carries the mark of the stored password text it was checked against, and is over once the account's is another; the kept session of `revokeAll` takes the new one | 332 |
 | What a token is stored as | A session or link document is named by the SHA-256 of its token; the cookie, the mail and the context carry the token; a name written before that is still read, and a session under one is moved | 324 |
 | Nosniff | Every answer from static and from the server carries `X-Content-Type-Options: nosniff` | 276 |
@@ -482,7 +482,8 @@ the same document. The mail flows are a second source, `mail` (design 290), that
 the account it was mailed to (design 322), a reset link sets the password and ends every
 session, and a change ends every other one; either ends the account's other reset links
 (design 328). Ending a session closes the connections the
-process holds for it (design 323). A session is tied to the password it was checked against
+process holds for it (design 323), and each process closes within `checkMs` those of a session
+that ended elsewhere (design 333). A session is tied to the password it was checked against
 (design 332), and a session or a link is stored under the hash of its token (design 324).
 
 The static battery is built (design 249). `@aweftjs/static` is a source of one server module,
