@@ -6,13 +6,16 @@ Amends design 289 (the names a person holds, kept in `roles:<user>` and read liv
 
 **`auth/Roles` reads a person's names from what is stored whenever another process wrote them
 since this one opened the document.** `may` and `names` compare the stored head with the head of
-the document this process holds open. When they differ, the commits written since are applied to
-a copy of the open document, and the names come from the copy. When they agree, the open document
-is what is stored, and is read as before.
+the document this process holds open. When they differ, the commits written since are laid over
+what the open document holds, slot by slot, the way the store writes rows: an add or a replace
+sets a slot, a remove clears it, whatever was there. The names come from that. When the heads
+agree, the open document is what is stored, and is read as before.
 
 **A grant or revoke made while the open document is behind writes the list whole**, from what is
 stored with the change made to it, rather than adding or removing one slot. After it, the open
-document says what is stored again, so the next check reads newer commits on top of it.
+document says what is stored again, so the next check lays newer commits over it.
+
+**Grants and revokes for one person run one at a time in a process.**
 
 ## Why
 
@@ -33,9 +36,21 @@ and the last write is the list. A copy that is current keeps the slot-by-slot wr
 a revoke made at once in two processes both land.
 
 **From the commits since, not from rows,** because the store reads rows only to open a document,
-and this document is open. The history of `roles:` documents is never trimmed by the stack. An
-application that trims it past what a process holds makes a stale check throw `truncated`, which
-refuses whatever asked, and is the safer of the two ways to be wrong.
+and this document is open. **Laid over slot by slot, not applied,** because a commit written from a
+copy that was behind can add a slot the stored document already holds, or remove one it no longer
+does, and the store's rows take both while `apply` refuses them. Applied, two processes that each
+granted once from a document opened before it had names made every later check in one of them
+throw, and so did a check in one process alone made while its own write was stored and not yet
+answered.
+
+**One write at a time per person,** because two made at once from a copy that was behind would
+each write the whole list from the same read, and the later would undo the earlier: a revoke and
+a grant started together brought the revoked name back.
+
+The history of `roles:` documents is never trimmed by the stack. An application that trims it past
+what a process holds makes a stale check, grant or revoke for that person throw `truncated` until
+the person's sockets close, which refuses whatever asked and is the safer of the two ways to be
+wrong.
 
 ## What this costs
 
@@ -56,9 +71,12 @@ processes have to change one person's names within the same few milliseconds.
 `packages/auth/tests/roles.test.ts`: two `auth/Roles` over one driver stand for two processes, and
 the first holds the person's document open for a connection. A revoke and a grant through the
 second are answered by the first at once; a revoke made through the first after the second granted
-removes the name; a grant through the first after the second revoked does not bring the revoked
-name back, and leaves the open document equal to what is stored, so a later write through the
-second is read on top of it.
+removes the name; a grant through the first after the second revoked a name the first had granted
+does not bring it back, and leaves the open document equal to what is stored, so a later write
+through the second is read on top of it; a revoke and a grant started together while behind both
+land; two processes that each held the document before it had names and each granted both go on
+answering; a check made while this process's own write is stored and not yet answered reads it
+once.
 
 ## What would reverse this
 
