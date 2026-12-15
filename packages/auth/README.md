@@ -46,9 +46,9 @@ naming `notify/Send`.
 | module | public | what it does |
 |---|---|---|
 | `auth/Gate` | | `identify` reads the session cookie; `access` allows a module that declares `public: true` to anyone, one that declares `needs` to a signed-in user holding the name, and any other module only to a signed-in user |
-| `auth/Session` | yes | `issue(user)`, `revoke(token)`, `revokeAll(user, except?)`, `whoIs(request)`, `setCookie(token, request)`, a `call` answering `{ user }` for the asking connection, a `connection` hook that closes a session's sockets when it ends, and `DELETE /api/session` |
+| `auth/Session` | yes | `issue(user, mark?)`, `live(token)`, `revoke(token)`, `revokeAll(user, except?)`, `whoIs(request)`, `setCookie(token, request)`, a `call` answering `{ user }` for the asking connection, a `connection` hook that closes a session's sockets when it ends, and `DELETE /api/session` |
 | `auth/Roles` | | `may(user, name)`, `grant(user, ...names)`, `revoke(user, ...names)`, `names(user)`; shares `roles:<user>` read-only under the topic `roles` on each connection and offers it again to every later share of the topic (a page that reconnects shares it twice), and a `call` answering the `implies` table |
-| `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `POST /api/session` does the first and sets the cookie |
+| `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email, and answers the `mark` its session is issued with; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `afterTakeOver(listener)` each account a confirmed address takes over; `POST /api/session` does the first and sets the cookie |
 | `auth/Check` | yes | `exists(email)`, and a `call` answering `{ exists }` for `{ email }` |
 | `auth/State` | | shares `state:<user>` from the store on the connection, under the topic `state` |
 
@@ -142,6 +142,7 @@ POST /api/session      { "email": "ada@example.com", "password": "..." }
   401 { "reasons": [{ "code": "password", ... }] }
   400 { "reasons": [{ "code": "email" | "password", ... }] }
   403 { "reasons": [{ "code": ..., ... }] }        a sign-up your refuseSignUp closed the door to
+  503 { "reasons": [{ "code": "busy", ... }] }     hashing is full, or another process made an account for the email this moment
   Set-Cookie: session=<token>; Path=/; HttpOnly; SameSite=Lax[; Secure][; Max-Age=...]
 
 DELETE /api/session
@@ -168,12 +169,25 @@ the way any module is configured, with a same-named file in your own source:
 export const config = { sessionMs: 30 * 24 * 3600 * 1000, cookie: 'session' };
 ```
 
-`sessionMs` that is not a positive number is refused when the module is made. `Secure` is on
+`sessionMs` that is not a positive number is refused when the module is made, as `checkMs` is. `Secure` is on
 the cookie whenever the request came over TLS as the listener sees it; behind a proxy that
 terminates TLS, start the Node listener with `forwarded: true` so the scheme comes from
 `x-forwarded-proto`. Where the site is served over TLS, name the cookie `__Host-session`: a
 browser then refuses to take it from anywhere else, and refuses it over plain HTTP, which is
 why that is not the name it ships with.
+
+**A session is tied to the password it was issued against** (design 332). Its document carries
+`mark`, the SHA-256 of the account's stored password text when the password was checked, and
+every `whoIs`, every `connection` hook and `live(token)` compare it with the account's present
+one. A change, a reset and a confirmed take-over each write that text, so every session issued
+against the old one is over, including one a sign-in wrote a moment after the change: its
+password was checked before. The sign-in route and Google hand `issue` the `mark` the admission
+answered; `issue(user)` with none ties the session to the password as it stands, which is right
+for a sign-in another party vouched for. `revokeAll(user, except)` ties the kept session to the
+password as it now stands, so the person who changed it stays signed in. A session issued before
+marks is tied to the password the first time it is read. An application that rewrites `password`
+itself ends every session of the person. `live(token)` answers the user a session is live for, or
+null, for a module that must know at the moment it acts.
 
 **Ending a session closes its open connections** (design 323). `revoke(token)` closes every
 socket this process holds for that session, and `revokeAll(user, except?)` those of every session
@@ -181,10 +195,12 @@ it ends, leaving the kept one's alone. So a password change drops the person's o
 a reset drops all of them, and `DELETE /api/session` drops the sockets of the session that
 asked, in every tab that shares the cookie. A page whose socket was closed comes back by itself
 through the client's reconnect, and `user` reads `null`. An anonymous connection is never
-closed. What this does not do: it closes only the connections of the process that ran the
-revoke, so with two processes over one store (two versions during a deploy) a socket held by
-the other stays open until it closes for another reason; and a session that reaches the end of
-its `sessionMs` is anonymous to the next request while a socket already open on it stays open.
+closed. **What another process ended is closed within a minute** (design 333): every `checkMs`
+(60 000) `auth/Session` reads again the session of each connection it holds, and closes one that
+is revoked, expired or no longer tied to its account's password, which covers two processes over
+one store (two versions during a deploy) and a session that reaches the end of its `sessionMs`.
+Until then such a socket stays open. That is two document reads per signed-in connection per
+`checkMs`.
 
 **A session that ended is swept.** `revoke` writes `expires` as the moment it happened, and
 `auth/Session` removes every session whose end is more than `keep` days ago (30), when the
@@ -428,6 +444,20 @@ one asks your `refuseSignUp` with an empty `extra` and `confirmed` true, then ma
 `emailVerified` true, `verified` granted and the name Google gave, and every `afterSignUp`
 listener hears it, so `atSignUp` finds it already verified and sends nothing. No password signs
 in to that account; the person sets one through forgot and reset if they want one.
+
+**A take-over is the application's to clean up** (design 334). What a stranger wrote into an
+account before its holder proved the address (a profile, a handle, settings, its state document)
+stays with the account. `Enter.afterTakeOver(listener)` hears the account's id each time
+`enterConfirmed` takes one over, once its password and sessions have ended and before the account
+is marked confirmed. One that rejects rejects `enterConfirmed` and leaves the account unproved, so
+the next confirmed sign-in takes it over again and calls every listener again; a listener must be
+safe to run twice. The function it answers removes the listener. Clear there what your application
+keeps per account.
+
+**One address holds one account across processes** (design 335). The per-address queue is per
+process, so after writing a new account an admission looks for another with the address; one that
+finds one removes its own and answers `busy` (503 with `Retry-After: 1` on the route). Two that
+find each other both give up, and the next try finds one or none.
 
 ## The client half
 

@@ -1,6 +1,7 @@
 // auth/Enter: sign in, or sign up when the email is new, never storing the password
 // (design 074).
 
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,9 +9,13 @@ import type { Store } from '@aweftjs/store';
 
 import type { AuthContext } from '../src/index.ts';
 import type { Enter, SignUp, UserDocument } from '../src/modules/Enter.ts';
+import type { Password } from '../src/modules/Password.ts';
 import type { Session } from '../src/modules/Session.ts';
 
-import { jsonRequest, module, newStore, request } from './helpers.ts';
+import { jsonRequest, mailer, module, newStore, request, withCookie } from './helpers.ts';
+
+// What a session is tied to, worked out here with Node's own hash (design 332).
+const textMark = (text: string): string => createHash('sha256').update(text).digest('base64url');
 
 const stubSession = () => {
 	const issued: string[] = [];
@@ -38,10 +43,12 @@ test('sign-up creates the user document with a hash and never the password; sign
 	assert.equal(doc.modifiedAt, doc.createdAt);
 	assert.match(doc.password, /^scrypt\$16384\$8\$1\$[A-Za-z0-9_-]+\$[A-Za-z0-9_-]+$/, 'the hash carries its parameters and salt');
 	assert.ok(!doc.password.includes('correct horse'));
+	const hash = doc.password;
 	await store.close(held);
+	assert.equal('mark' in up && up.mark, textMark(hash), 'a sign-up answers the mark of the hash it wrote (design 332)');
 
 	const again = await enter.enter('ada@example.com', 'correct horse');
-	assert.deepEqual(again, { user: up.user, created: false });
+	assert.deepEqual(again, { user: up.user, created: false, mark: textMark(hash) }, 'a sign-in answers the mark of the hash it checked');
 	const wrong = await enter.enter('ada@example.com', 'wrong horse');
 	assert.ok('refused' in wrong && wrong.refused[0]!.code === 'password');
 	const other = await enter.enter('bo@example.com', 'correct horse');
@@ -357,4 +364,111 @@ test('every listener hears a sign-up after the first grant, one that rejects kee
 	await assert.rejects(signingUp, /an earlier listener broke/, 'the rejection reaches the route, which the server answers 500');
 	assert.equal(heard.length, 1, 'and the listener after the one that rejected still ran');
 	await store.stop();
+});
+
+// --- a session is tied to the password it was checked against (design 332) ---------------------
+
+test('a sign-in checked against the old password whose session is written after a change signs nobody in, and the person who changed it stays (design 332)', async () => {
+	const store = newStore();
+	const { instance: session } = await module<Session>('Session', store);
+	const { instance: enter } = await module<Enter>('Enter', store, { 'auth/Session': session });
+	const { instance: password } = await module<Password>('Password', store, { 'auth/Session': session, 'auth/Enter': enter, 'notify/Send': mailer() }, { url: (token: string) => `https://app.example/reset?token=${token}` });
+	const made = await enter.enter('pat@example.com', 'old password');
+	assert.ok('mark' in made);
+	const owner = await session.issue(made.user, made.mark);
+	const who = async (token: string): Promise<string | null> => {
+		const identified = await session.whoIs(withCookie('/', `session=${token}`));
+		return 'context' in identified ? identified.context.user : null;
+	};
+
+	// The route has checked the old password and is about to issue the session when Pat changes it.
+	const issue = session.issue;
+	let reached!: () => void;
+	let release!: () => void;
+	const atIssue = new Promise<void>((done) => { reached = done; });
+	const until = new Promise<void>((done) => { release = done; });
+	session.issue = async (...args) => {
+		session.issue = issue;
+		reached();
+		await until;
+		return issue(...args);
+	};
+	const attempt = enter.routes['POST /api/session']!(jsonRequest('/api/session', 'POST', { email: 'pat@example.com', password: 'old password' }), { user: null, session: null, address: '1.1.1.1' });
+	await atIssue;
+	assert.deepEqual(await password.change(made.user, 'old password', 'new password', owner), { ok: true });
+	release();
+	const answer = await attempt;
+	assert.equal(answer.status, 200, 'the check passed before the change');
+	const late = /session=([^;]+)/.exec(answer.headers.get('set-cookie')!)![1]!;
+	assert.equal(await who(late), null, 'the session written after the change is over at once');
+	assert.equal(await session.live(late), null);
+	assert.equal(await who(owner), made.user, 'the session that changed the password is kept');
+	await password.stop();
+	await session.stop();
+	await store.stop();
+});
+
+test('two processes over one store leave at most one account for an address, and answer busy for the one they gave up (design 335)', async () => {
+	const base = newStore();
+	// Each process writes its account before either looks for the other.
+	let written = 0;
+	let bothWritten!: () => void;
+	const barrier = new Promise<void>((done) => { bothWritten = done; });
+	const store = new Proxy(base, {
+		get: (target, key) => {
+			if (key === 'settled') {
+				return async (handle: { root: unknown }) => {
+					await target.settled(handle as never);
+					if (typeof (handle.root as { email?: unknown }).email === 'string' && (written += 1) <= 2) {
+						if (written === 2) bothWritten();
+						await barrier;
+					}
+				};
+			}
+			const value = Reflect.get(target, key) as unknown;
+			return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+		},
+	}) as Store;
+	const [one, two] = [await module<Enter>('Enter', store, { 'auth/Session': stubSession().session }), await module<Enter>('Enter', store, { 'auth/Session': stubSession().session })];
+	const answers = await Promise.all([one.instance.enter('twin@example.com', 'password one'), two.instance.enter('twin@example.com', 'password two')]);
+	const accounts = (await base.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).filter((hit) => hit.doc.startsWith('user:'));
+	assert.equal(accounts.length, 0, 'both saw the other, so both gave up');
+	assert.deepEqual(answers.map((answer) => 'refused' in answer && answer.refused[0]!.code), ['busy', 'busy']);
+
+	// Tried again, with nobody else at the door, the address gets its one account.
+	const again = await one.instance.enter('twin@example.com', 'password one');
+	assert.ok('user' in again && again.created);
+	assert.equal((await base.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).filter((hit) => hit.doc.startsWith('user:')).length, 1);
+	await base.stop();
+});
+
+test('the route answers a sign-up given up for another process\'s account with 503 and Retry-After (design 335)', async () => {
+	const base = newStore();
+	const { session } = stubSession();
+	// Another process wrote an account for the address just after this one looked it up.
+	const store = new Proxy(base, {
+		get: (target, key) => {
+			if (key === 'settled') {
+				return async (handle: { root: unknown }) => {
+					await target.settled(handle as never);
+					const root = handle.root as { email?: unknown };
+					if (root.email === 'twin@example.com' && (await target.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).length === 1) {
+						const rival = await target.open('user:rival');
+						Object.assign(rival.root as object, { email: 'twin@example.com', name: null, password: '', emailVerified: false, createdAt: 1, modifiedAt: 1 });
+						await target.settled(rival);
+						await target.close(rival);
+					}
+				};
+			}
+			const value = Reflect.get(target, key) as unknown;
+			return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+		},
+	}) as Store;
+	const { instance: enter } = await module<Enter>('Enter', store, { 'auth/Session': session });
+	const answer = await enter.routes['POST /api/session']!(jsonRequest('/api/session', 'POST', { email: 'twin@example.com', password: 'password one' }), { user: null, session: null, address: '1.1.1.1' });
+	assert.equal(answer.status, 503);
+	assert.equal(answer.headers.get('retry-after'), '1');
+	assert.equal(((await answer.json()) as { reasons: { code: string }[] }).reasons[0]!.code, 'busy');
+	assert.deepEqual((await base.find({ where: [{ field: 'email', op: 'eq', value: 'twin@example.com' }] })).map((hit) => hit.doc), ['user:rival'], 'its own account is gone, the other stays');
+	await base.stop();
 });
