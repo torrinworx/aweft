@@ -119,7 +119,9 @@ const wheres = ({ user, build, since, errors }: VisitFilter): Where[] => {
 };
 
 /**
- * The visits that match, newest first, without opening any.
+ * The visits that match, newest first, without opening any. Only documents named `visit:` count:
+ * another document carrying the same fields, such as a person's own state document, is skipped and
+ * takes no place in the limit (design 336).
  *
  * Params:
  *   store: the application's store
@@ -129,14 +131,28 @@ const wheres = ({ user, build, since, errors }: VisitFilter): Where[] => {
  *   const theirs = await visits(store, { user, since: Date.now() - 86_400_000 });
  */
 export const visits = async (store: Store, filter: VisitFilter = {}): Promise<VisitSummary[]> => {
-	const found = await store.find({ where: wheres(filter), sort: { field: 'startedAt', direction: 'desc' }, limit: filter.limit ?? 100 });
-	return found.map(({ doc, fields }) => ({
-		id: doc,
-		user: (fields.user as string | null | undefined) ?? null,
-		build: (fields.build as string | null | undefined) ?? null,
-		startedAt: Number(fields.startedAt),
-		errors: Number(fields.errors ?? 0),
-	}));
+	const limit = filter.limit ?? 100;
+	const out: VisitSummary[] = [];
+	let after: string | undefined;
+	// Any document may carry these fields, a person's own state document among them, so only a visit's
+	// own name counts. The query pages on past the others, so they take no slot of the limit (design 336).
+	while (out.length < limit) {
+		const asked = limit - out.length;
+		const found = await store.find({ where: wheres(filter), sort: { field: 'startedAt', direction: 'desc' }, limit: asked, ...(after === undefined ? {} : { after }) });
+		for (const { doc, fields } of found) {
+			if (!doc.startsWith('visit:')) continue;
+			out.push({
+				id: doc,
+				user: (fields.user as string | null | undefined) ?? null,
+				build: (fields.build as string | null | undefined) ?? null,
+				startedAt: Number(fields.startedAt),
+				errors: Number(fields.errors ?? 0),
+			});
+		}
+		if (found.length < asked) break;
+		after = found.at(-1)!.cursor;
+	}
+	return out;
 };
 
 /**

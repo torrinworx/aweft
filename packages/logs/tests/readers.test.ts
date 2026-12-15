@@ -103,3 +103,22 @@ test('a visit with no browser and no endedAt reads those back as null', async ()
 	assert.equal(seen?.endedAt, null);
 	assert.equal(seen?.build, null);
 });
+
+test('visits answers only visit documents: one a person wrote dressed as another person\'s visit is not theirs, and takes no slot of the limit (design 336)', async () => {
+	const store = newStore();
+	const keeper = await seed(store);
+	await keeper.record({ visit: 'v1', entries: [entry('status', {}, 100)] }, { user: 'u1' });
+	// A visit starts when it is first recorded, so the second starts later.
+	await new Promise((done) => { setTimeout(done, 5); });
+	await keeper.record({ visit: 'v2', entries: [entry('status', {}, 200)] }, { user: 'u1' });
+	// A per-user state document anyone may write, carrying the paths a visit is found by, newer than any visit.
+	for (const writer of ['mallory', 'mallory2']) {
+		const planted = await store.open(`state:${writer}`);
+		Object.assign(planted.root as Record<string, unknown>, { kind: 'visit', user: 'u1', startedAt: Date.now() + 1000 });
+		await store.settled(planted);
+		await store.close(planted);
+	}
+	assert.deepEqual((await visits(store, { user: 'u1' })).map((v) => v.id), ['visit:v2', 'visit:v1']);
+	assert.deepEqual((await visits(store, { user: 'u1', limit: 1 })).map((v) => v.id), ['visit:v2'], 'the limit counts visits, past the planted ones');
+	assert.deepEqual((await visits(store, { limit: 2 })).map((v) => v.id), ['visit:v2', 'visit:v1']);
+});
