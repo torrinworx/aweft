@@ -368,41 +368,8 @@ test('every listener hears a sign-up after the first grant, one that rejects kee
 
 // --- a session is tied to the password it was checked against (design 332) ---------------------
 
-/** The store, with one seam: the next new `session:` document waits until the test lets it be written. */
-const holding = (base: Store): { store: Store; hold(): { reached: Promise<void>; release(): void } } => {
-	let held: { reached: () => void; until: Promise<void> } | null = null;
-	const store = new Proxy(base, {
-		get: (target, key) => {
-			if (key === 'open') {
-				return async (name: string, ...rest: unknown[]) => {
-					if (held !== null && name.startsWith('session:') && await target.head(name) === 0) {
-						const hold = held;
-						held = null;
-						hold.reached();
-						await hold.until;
-					}
-					return (target.open as (...args: unknown[]) => unknown)(name, ...rest);
-				};
-			}
-			const value = Reflect.get(target, key) as unknown;
-			return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-		},
-	}) as Store;
-	return {
-		store,
-		hold: () => {
-			let reached!: () => void;
-			let release!: () => void;
-			const at = new Promise<void>((done) => { reached = done; });
-			held = { reached, until: new Promise<void>((done) => { release = done; }) };
-			return { reached: at, release };
-		},
-	};
-};
-
 test('a sign-in checked against the old password whose session is written after a change signs nobody in, and the person who changed it stays (design 332)', async () => {
-	const base = newStore();
-	const { store, hold } = holding(base);
+	const store = newStore();
 	const { instance: session } = await module<Session>('Session', store);
 	const { instance: enter } = await module<Enter>('Enter', store, { 'auth/Session': session });
 	const { instance: password } = await module<Password>('Password', store, { 'auth/Session': session, 'auth/Enter': enter, 'notify/Send': mailer() }, { url: (token: string) => `https://app.example/reset?token=${token}` });
@@ -414,10 +381,20 @@ test('a sign-in checked against the old password whose session is written after 
 		return 'context' in identified ? identified.context.user : null;
 	};
 
-	// The route has checked the old password and is about to write the session when Pat changes it.
-	const { reached, release } = hold();
+	// The route has checked the old password and is about to issue the session when Pat changes it.
+	const issue = session.issue;
+	let reached!: () => void;
+	let release!: () => void;
+	const atIssue = new Promise<void>((done) => { reached = done; });
+	const until = new Promise<void>((done) => { release = done; });
+	session.issue = async (...args) => {
+		session.issue = issue;
+		reached();
+		await until;
+		return issue(...args);
+	};
 	const attempt = enter.routes['POST /api/session']!(jsonRequest('/api/session', 'POST', { email: 'pat@example.com', password: 'old password' }), { user: null, session: null, address: '1.1.1.1' });
-	await reached;
+	await atIssue;
 	assert.deepEqual(await password.change(made.user, 'old password', 'new password', owner), { ok: true });
 	release();
 	const answer = await attempt;
@@ -428,7 +405,7 @@ test('a sign-in checked against the old password whose session is written after 
 	assert.equal(await who(owner), made.user, 'the session that changed the password is kept');
 	await password.stop();
 	await session.stop();
-	await base.stop();
+	await store.stop();
 });
 
 test('two processes over one store leave at most one account for an address, and answer busy for the one they gave up (design 335)', async () => {
