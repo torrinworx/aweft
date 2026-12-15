@@ -46,12 +46,20 @@ what is stored. The store says so the moment it happens, once, by the document's
 ```ts
 const store = createStore({
 	driver,
-	handlers: { failed: (doc, error) => { log.error(`${doc} stopped saving`, error); reopen(doc); } },
+	handlers: { failed: (doc, error) => { log.error(`${doc} stopped saving`, error); void reopen(doc); } },
 });
+
+// The board's one handle, held for the life of the process.
+const reopen = async (doc: string): Promise<void> => {
+	await store.close(board).catch(() => {});   // close throws the failure it already reported
+	board = await store.open(doc);               // rebuilt from what is stored
+};
 ```
 
-Without `handlers.failed` the store writes the name and the error with `console.error`. A handler
-that throws is raised on a fresh task.
+The open has to come after the close has finished, and after every other handle on the document
+is closed too: until the last one goes, `open` hands back the same failed copy, and the handler
+is not called for it again. Without `handlers.failed` the store writes the name and the error with
+`console.error`. A handler that throws is raised on a fresh task.
 
 ## What it holds
 
