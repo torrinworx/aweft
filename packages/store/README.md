@@ -38,6 +38,21 @@ commit that applies whole or not at all.
 **Finishing.** `close(handle)` lets go of one document. `stop()` ends the whole store and the
 driver with it; nothing can be opened afterwards.
 
+**A write that fails stops that document saving.** The commits behind it are skipped, so what is
+stored is no longer what the document says, and `settled`, `receive`, `sweep`, `close` and `stop`
+throw that failure from then on. Close every handle on it and open it again, which rebuilds it from
+what is stored. The store says so the moment it happens, once, by the document's name (design 338):
+
+```ts
+const store = createStore({
+	driver,
+	handlers: { failed: (doc, error) => { log.error(`${doc} stopped saving`, error); reopen(doc); } },
+});
+```
+
+Without `handlers.failed` the store writes the name and the error with `console.error`. A handler
+that throws is raised on a fresh task.
+
 ## What it holds
 
 Three things, one job each.
