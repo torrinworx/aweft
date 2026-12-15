@@ -133,11 +133,89 @@ test('a commit past the budget is refused, and one that only removes always land
 	atomic(() => { delete doc.one; delete doc.big; });
 	await settle();
 	// A refused commit stays on the page that made it (which end yields is the application's), so
-	// the page writes a key the server never refused.
+	// the page writes a key the server never refused. The count of what was written since the last
+	// measure still holds the big value, and the document is measured again once 100 ms have passed.
+	await new Promise((done) => { setTimeout(done, 110); });
 	doc.after = 2;
 	await settle();
 	assert.deepEqual(refused, ['too-large', 'too-large'], 'removing landed, and made room');
 	assert.deepEqual(await stored(store), { after: 2 });
+	await end();
+	await store.stop();
+});
+
+// A page sending small commits to a document near its budget made every commit encode the whole
+// document, which a free account could use to hold the server up.
+test('between measures the bytes written are counted on top, and the document is measured again once the page has sent as much as it holds, or 100 ms on', async () => {
+	const store = newStore();
+	const module = async (write: (root: Doc) => void): Promise<void> => {
+		const handle = await store.open('state:u_eve');
+		write(handle.root as Doc);
+		await store.settled(handle);
+		await store.close(handle);
+		await settle();
+	};
+	await module((root) => { root.base = 'a'.repeat(1500); });
+	const { doc, refused, end } = await page(store, { bytes: 3000 });
+	const churn = () => module((root) => { root.big = 'b'.repeat(2500); delete root.big; });
+	await new Promise((done) => { setTimeout(done, 110); });
+	await churn();
+	doc.one = 'o'.repeat(300);
+	await settle();
+	assert.deepEqual(refused, [], 'the count passed the budget, the document was measured again, and it fits');
+
+	await churn();
+	doc.two = 't';
+	await settle();
+	assert.deepEqual(refused, ['too-large'], 'within 100 ms of a measure, and with less sent than the document holds, the count stands though the document would fit');
+
+	await new Promise((done) => { setTimeout(done, 110); });
+	doc.three = 3;
+	await settle();
+	assert.deepEqual(refused, ['too-large']);
+	assert.deepEqual(Object.keys(await stored(store)).sort(), ['base', 'one', 'three']);
+	await end();
+	await store.stop();
+});
+
+// What a commit replaces or removes stays in the rows until it is swept; the budget measures only
+// what the document still holds.
+test('what a page replaces is let go of at each trim, so the rows stay near the budget', async () => {
+	const store = newStore();
+	const { doc, refused, end } = await page(store, { bytes: 4000 });
+	for (let n = 0; n < 20; n += 1) {
+		doc.draft = createObject<Doc>({ text: `${String(n)} ${'d'.repeat(1000)}` });
+		await settle();
+	}
+	assert.deepEqual(refused, []);
+	const handle = await store.open('state:u_eve');
+	assert.ok(store.orphans(handle).length <= 4, `at most a budget's worth is held unswept: ${String(store.orphans(handle).length)}`);
+	await store.close(handle);
+	await end();
+	const reopened = await store.open('state:u_eve');
+	assert.deepEqual(store.orphans(reopened), [], 'nothing replaced is left once the connection ends');
+	await store.close(reopened);
+	await store.stop();
+});
+
+test('a page attaching again something a trim let go of is refused, and the document goes on saving', async () => {
+	const store = newStore();
+	const { doc, refused, end } = await page(store, { bytes: 4000 });
+	const kept = createObject<Doc>({ text: 'kept on the page' });
+	doc.kept = kept;
+	await settle();
+	delete doc.kept;
+	await settle();
+	for (let n = 0; n < 5; n += 1) {
+		doc.filler = `${String(n)} ${'f'.repeat(1000)}`;
+		await settle();
+	}
+	doc.kept = kept;
+	await settle();
+	assert.deepEqual(refused, ['swept']);
+	doc.after = 1;
+	await settle();
+	assert.equal((await stored(store)).after, 1, 'the document still saves');
 	await end();
 	await store.stop();
 });

@@ -686,14 +686,21 @@ Six kinds of document in your store, named by prefix:
   user under `roles`, refusing every commit. `auth:first` is the one-line marker that says a
   first sign-up has been seen.
 - `state:<user>`: whatever you keep per user. `auth/State` shares it under `state` and accepts
-  the page's commits, because it is theirs, with two exceptions (design 339). A commit that writes
-  a key at the root that begins a path the store declares (`store.declared`: `user`, `kind`,
-  `email` and the rest your batteries spread in) is refused with `declared`, because the index
-  would answer the document as another kind; nest such a key inside an object of your own. A
-  commit that would take the document past `bytes` (65,536 unless configured; the document's size
-  now plus the commit's) is refused with `too-large`. A commit that only removes is never refused.
-  The history is trimmed to one entry when the connection ends, and whenever that connection's
-  commits pass the budget. A module's own write through the store is not checked.
+  the page's commits, because it is theirs, with three exceptions (design 339). A commit is
+  refused with `declared` when it writes a key at the root that begins a path the store declares
+  (`store.declared`: `user`, `kind`, `email` and the rest your batteries spread in), because the
+  index would answer the document as another kind; nest such a key inside an object of your own.
+  It is refused with `too-large` when it would take the document past `bytes` (65,536 unless
+  configured). The size is the document's bytes when last measured plus the bytes of every commit
+  written since, and the document is measured again when a commit would pass the budget, once
+  the page has sent as many bytes as the last measure found, or 100 ms on; so near the budget a
+  commit can be refused that would just fit. And it is refused with `swept` when it attaches again
+  something the page removed and a trim has since let go of. A commit that only removes is never
+  refused. The history is trimmed to one entry, and what the page replaced or removed is swept
+  from the rows, when the connection ends and whenever that connection's commits pass the budget.
+  A refused commit stays in the page's own copy, which the server's document does not hold, until
+  the page yields (the `@aweftjs/sync` README, Conflicts, and who yields). A module's own write
+  through the store is not checked: a declared key it writes there is indexed as any document's is.
 - `verify:<hash>` and `reset:<hash>`: `user`, `expires`, `createdAt`, and `taken` once it
   has been. Removed by the sweep once expired.
 
