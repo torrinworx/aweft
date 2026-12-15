@@ -173,3 +173,76 @@ test('an unshared that throws is the application\'s error on a fresh task, and t
 	assert.equal(child.status, 0, child.stderr);
 	assert.deepEqual(JSON.parse(child.stdout.trim()), { synchronous: false, raised: ['the hook broke'], paired: true });
 });
+
+// The other end chooses how many names it opens and how long each is (design 337).
+test('the link holds 64 opens no share pairs with and answers the next with too-many-waiting', async () => {
+	const { server, page, asked } = pair();
+	const reasons: string[] = [];
+	const shares = Array.from({ length: 66 }, (_, n) => page.share<Doc>(`board:${String(n)}`, undefined, {
+		fault: (reason) => { reasons.push(`${String(n)} ${reason}`); },
+	}));
+	for (const share of shares) share.ready.catch(() => {});
+	await settle();
+	assert.equal(asked.length, 64, 'the server heard only the opens it holds');
+	assert.equal(asked.every((one) => one.held()), true);
+	assert.deepEqual(reasons, ['64 too-many-waiting', '65 too-many-waiting']);
+	await assert.rejects(shares[64]!.ready, (error: { reason?: string; message?: string }) =>
+		error.reason === 'too-many-waiting' && /already holds 64/.test(String(error.message)));
+
+	// A held open still pairs, and pairing frees its place for a new open.
+	server.share('board:0', createObject<Doc>({ title: 'first' }));
+	assert.equal((await shares[0]!.ready).title, 'first');
+	const later = page.share<Doc>('board:late');
+	later.ready.catch(() => {});
+	await settle();
+	assert.equal(asked.at(-1)!.name, 'board:late', 'the place the pairing freed holds the next open');
+	server.close();
+});
+
+test('an open again of a held name takes its place and is not refused, and one that pairs at once is never counted', async () => {
+	const [a, b] = inProcess();
+	const asked: Unshared[] = [];
+	const server = connect(a, { waiting: 2, unshared: (request) => { asked.push(request); } });
+	const page = connect(b);
+	server.share('kept', createObject<Doc>({ n: 1 }));
+	for (const name of ['one', 'two']) page.share<Doc>(name).ready.catch(() => {});
+	await settle();
+	assert.equal(asked.length, 2);
+
+	// The page shares `one` again while its first share waits, which takes the first one's place.
+	const faults: string[] = [];
+	const again = page.share<Doc>('one', undefined, { fault: (reason) => { faults.push(reason); } });
+	again.ready.catch(() => {});
+	// And `kept` pairs with the share the server already made, though the server holds two.
+	assert.equal((await page.share<Doc>('kept').ready).n, 1);
+	await settle();
+	assert.equal(asked.length, 3, 'the open again was heard as a share of its own');
+	assert.equal(asked[2]!.held(), true);
+	assert.deepEqual(faults, [], 'nothing refused the open again');
+	server.close();
+});
+
+test('a name longer than 256 bytes is answered with name-too-long, counted in bytes rather than characters', async () => {
+	const { server, page, asked } = pair();
+	const faults: string[] = [];
+	const hear = { fault: (reason: string) => { faults.push(reason); } };
+	// 128 characters of two bytes each is 256 bytes, which is held.
+	const fits = page.share<Doc>('é'.repeat(128), undefined, hear);
+	// 129 of them is 258 bytes in 129 characters.
+	const over = page.share<Doc>('é'.repeat(129), undefined, hear);
+	const huge = page.share<Doc>('x'.repeat(10_000), undefined, hear);
+	for (const share of [fits, over, huge]) share.ready.catch(() => {});
+	await settle();
+	assert.deepEqual(asked.map((one) => one.name.length), [128]);
+	assert.deepEqual(faults, ['name-too-long', 'name-too-long']);
+	await assert.rejects(over.ready, { reason: 'name-too-long' });
+	server.close();
+});
+
+test('a long name that pairs with a share at once is not refused', async () => {
+	const { server, page } = pair();
+	const name = 'x'.repeat(300);
+	server.share(name, createObject<Doc>({ n: 2 }));
+	assert.equal((await page.share<Doc>(name).ready).n, 2);
+	server.close();
+});

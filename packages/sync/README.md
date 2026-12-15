@@ -115,6 +115,14 @@ the answer is the `fault` frame, naming the other end's number for the topic.
 
 A throw out of `unshared` is raised on a fresh task, as a watcher's is, and the open stays held.
 
+The other end chooses how many names it opens and how long each is, so what the link holds is
+bounded (design 337). It holds at most `waiting` opens at once, 64 unless `connect` is told
+otherwise, and answers one more with `fault` naming `too-many-waiting`. It holds no open whose name
+is longer than `nameBytes` bytes of UTF-8, 256 unless told otherwise, and answers one with
+`name-too-long`. `unshared` hears neither, and the other end's share ends with that reason. An open
+again of a name already held takes its place and is not counted twice, and an open that pairs with
+a share at once is never refused.
+
 ## A refusal is reported at both ends
 
 A commit that does not apply, because `accept` said no or because the applier refused it,

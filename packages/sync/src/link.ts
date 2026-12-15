@@ -101,10 +101,22 @@ export interface LinkOptions {
 	 * Called when an `open` arrives that no share here pairs with, once per topic the other end
 	 * opens. Either this end does not share the name, or the other end shared it a second time
 	 * while its first share is live.
-	 * The link holds the open either way, so a share made later pairs with it. A throw is raised
-	 * on a fresh task, as a watcher's is, and the frame goes on.
+	 * The link holds the open either way, so a share made later pairs with it. An open past
+	 * `waiting` or `nameBytes` is refused instead, and not heard here. A throw is raised on a
+	 * fresh task, as a watcher's is, and the frame goes on.
 	 */
 	readonly unshared?: ((request: Unshared) => void) | undefined;
+	/**
+	 * How many of those opens the link holds at once. One more is answered with `fault` naming
+	 * `too-many-waiting`, and nothing is held for it. Default 64 (design 337).
+	 */
+	readonly waiting?: number;
+	/**
+	 * The longest name, in bytes of UTF-8, of an open the link holds. A longer one is answered with
+	 * `fault` naming `name-too-long`. An open that pairs with a share at once is never refused by
+	 * either bound. Default 256 (design 337).
+	 */
+	readonly nameBytes?: number;
 }
 
 /** One commit this end sent, kept so a refusal about it can be reported with it. */
@@ -140,6 +152,10 @@ interface Topic {
 }
 
 const DEFAULT_WINDOW = 256;
+const DEFAULT_WAITING = 64;
+const DEFAULT_NAME_BYTES = 256;
+
+const utf8 = new TextEncoder();
 
 // One fix covers every fault a topic can end with, whatever the cause: the topic is over and
 // only a fresh share brings the document back.
@@ -152,7 +168,8 @@ const faulted = (reason: string, message: string): Error =>
  *
  * Params:
  *   channel: the transport, already open. Both ends call this, with the same code
- *   options: `window`, how many sent commits per topic are kept for reporting a refusal
+ *   options: `window`, how many sent commits per topic are kept for reporting a refusal;
+ *     `unshared`, `waiting` and `nameBytes`, what happens to an open no share here pairs with
  *
  * Returns: the link. `share` puts a document on it; `close` ends it.
  *
@@ -171,6 +188,8 @@ const faulted = (reason: string, message: string): Error =>
 export const connect = (channel: Channel, options: LinkOptions = {}): Link => {
 	const post = outbox(channel);
 	const size = options.window ?? DEFAULT_WINDOW;
+	const most = options.waiting ?? DEFAULT_WAITING;
+	const longest = options.nameBytes ?? DEFAULT_NAME_BYTES;
 
 	/** By this end's number, which is what a `fault` about a topic names. */
 	const mine = new Map<number, Topic>();
@@ -321,8 +340,19 @@ export const connect = (channel: Channel, options: LinkOptions = {}): Link => {
 				return;
 			}
 		}
-		// Nothing here shares that name yet. Hold it, so sharing later still opens the topic.
+		// Nothing here shares that name yet. Hold it, so sharing later still opens the topic. The other
+		// end chooses how many names it opens and how long each is, so what is held is bounded
+		// (design 337). A name has at least as many bytes of UTF-8 as it has UTF-16 units, so a long
+		// one is turned away before it is encoded.
 		const before = waiting.get(frame.name);
+		if (frame.name.length > longest || utf8.encode(frame.name).length > longest) {
+			post.send({ kind: 'fault', topic: frame.topic, reason: 'name-too-long', message: `this end holds no open whose name is longer than ${String(longest)} bytes` });
+			return;
+		}
+		if (before === undefined && waiting.size >= most) {
+			post.send({ kind: 'fault', topic: frame.topic, reason: 'too-many-waiting', message: `this end already holds ${String(most)} opens nothing here shares, so ${frame.name} is not held` });
+			return;
+		}
 		waiting.set(frame.name, frame);
 		// An end holding a document sends `open` again to ask for state (design 184), and that is
 		// one share, not a second one to tell the application about.
