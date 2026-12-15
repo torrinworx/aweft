@@ -448,9 +448,11 @@ in to that account; the person sets one through forgot and reset if they want on
 **A take-over is the application's to clean up** (design 334). What a stranger wrote into an
 account before its holder proved the address (a profile, a handle, settings, its state document)
 stays with the account. `Enter.afterTakeOver(listener)` hears the account's id each time
-`enterConfirmed` takes one over, once its password and sessions have ended; `enterConfirmed` waits
-for every listener, one that rejects rejects it with the account already taken over, and the
-function it answers removes the listener. Clear there what your application keeps per account.
+`enterConfirmed` takes one over, once its password and sessions have ended and before the account
+is marked confirmed. One that rejects rejects `enterConfirmed` and leaves the account unproved, so
+the next confirmed sign-in takes it over again and calls every listener again; a listener must be
+safe to run twice. The function it answers removes the listener. Clear there what your application
+keeps per account.
 
 **One address holds one account across processes** (design 335). The per-address queue is per
 process, so after writing a new account an admission looks for another with the address; one that

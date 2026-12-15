@@ -76,8 +76,6 @@ export type Entered = { readonly user: string; readonly created: boolean } | { r
  */
 export type Admitted = { readonly user: string; readonly created: boolean; readonly mark: string } | { readonly refused: readonly Refusal[] };
 
-// What a confirmed admission knows beside: whether it took over an account nobody had proved.
-type Confirmed = Admitted | { readonly user: string; readonly created: false; readonly mark: string; readonly tookOver: true };
 
 export interface Enter {
 	readonly public: true;
@@ -133,8 +131,9 @@ export interface Enter {
 	 * Hear of every account `enterConfirmed` takes over from whoever made it: one nobody had proved,
 	 * whose password and sessions it has just ended (designs 321, 334). What the account holds of the
 	 * one who made it (a profile, settings, anything written to its state) is the application's to
-	 * clear. `enterConfirmed` waits for every listener before it answers; every listener runs whatever
-	 * another does, and one that rejects rejects `enterConfirmed`, the account already taken over.
+	 * clear. Every listener is heard before the account is marked confirmed, and runs whatever another
+	 * does. One that rejects rejects `enterConfirmed` and leaves the account unproved, so the next
+	 * confirmed sign-in takes it over again and calls every listener again.
 	 *
 	 * Params:
 	 *   listener: called with the account's id
@@ -204,7 +203,7 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 		return refusePassword !== null && await refusePassword(password as string) ? [notAllowed()] : [];
 	};
 
-	const confirmAlone = async (email: string, by: ConfirmedBy): Promise<Confirmed> => {
+	const confirmAlone = async (email: string, by: ConfirmedBy): Promise<Admitted> => {
 		const found = await findUser(store, email);
 		if (found === undefined) {
 			if (refuseSignUp !== null) {
@@ -229,25 +228,30 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 		const handle = await store.open(found);
 		const root = handle.root as UserDocument;
 		const user = idOfUserDoc(found);
-		// Nobody had proved this address, so whoever made the account may not be its holder. The
-		// password and the sessions it had go before the confirmed person is let in (design 321).
-		// The account is marked confirmed last: a failure part way leaves it unproved, so the next
-		// confirmed sign-in does all of it again, and tells the listeners again (design 334).
-		const tookOver = root.emailVerified !== true;
-		if (tookOver) {
-			atomic(() => {
-				root.password = '';
-				root.modifiedAt = Date.now();
-			});
-			await store.settled(handle);
-			await Session.revokeAll(user);
-			atomic(() => { root.emailVerified = true; });
-			await store.settled(handle);
+		let mark: string;
+		try {
+			// Nobody had proved this address, so whoever made the account may not be its holder. The
+			// password and the sessions it had go before the confirmed person is let in (design 321),
+			// and the application hears of it (design 334). The account is marked confirmed last: a
+			// failure part way, a listener's included, leaves it unproved, so the next confirmed
+			// sign-in does all of it again.
+			if (root.emailVerified !== true) {
+				atomic(() => {
+					root.password = '';
+					root.modifiedAt = Date.now();
+				});
+				await store.settled(handle);
+				await Session.revokeAll(user);
+				await hear(user, takeOvers);
+				atomic(() => { root.emailVerified = true; });
+				await store.settled(handle);
+			}
+			mark = markOf(root.password);
+		} finally {
+			await store.close(handle);
 		}
-		const mark = markOf(root.password);
-		await store.close(handle);
 		await Roles.grant(user, VERIFIED);
-		return tookOver ? { user, created: false, mark, tookOver } : { user, created: false, mark };
+		return { user, created: false, mark };
 	};
 
 	const admitAlone = async (email: string, password: string): Promise<Admitted> => {
@@ -287,7 +291,7 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 	// One admission per email at a time. `admitAlone` looks the email up, hashes, then creates, so two
 	// sign-ups for one address in flight together would both miss and make two accounts.
 	const admitting = new Map<string, Promise<void>>();
-	const queued = <T extends Confirmed>(email: string, admitOne: () => Promise<T>): Promise<T> => {
+	const queued = (email: string, admitOne: () => Promise<Admitted>): Promise<Admitted> => {
 		const key = normalEmail(email);
 		const turn = (admitting.get(key) ?? Promise.resolve()).then(admitOne);
 		const done = turn.then(() => undefined, () => undefined);
@@ -309,10 +313,8 @@ export default ({ imports, config, ...props }: ModuleProps): Enter => {
 	const enterConfirmed = async (email: string, by: ConfirmedBy): Promise<Admitted> => {
 		if (typeof email !== 'string' || !looksLikeEmail(normalEmail(email))) return { refused: [{ code: 'email', message: 'email is an address' }] };
 		const outcome = await queued(email, () => confirmAlone(email, by));
-		if ('refused' in outcome) return outcome;
-		if (outcome.created) await hear(outcome.user);
-		if ('tookOver' in outcome) await hear(outcome.user, takeOvers);
-		return { user: outcome.user, created: outcome.created, mark: outcome.mark };
+		if ('created' in outcome && outcome.created) await hear(outcome.user);
+		return outcome;
 	};
 
 	return {

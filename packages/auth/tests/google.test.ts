@@ -309,7 +309,7 @@ test('two confirmed admissions of one address at once make one account', async (
 });
 
 test('a take-over is heard once, with the account, and nothing else is: not a sign-in to a proven account, a new account or a password sign-in (design 334)', async () => {
-	const { store, enter } = await rig();
+	const { store, enter, roles } = await rig();
 	const heard: string[] = [];
 	const off = enter.afterTakeOver((user) => { heard.push(user); });
 	const made = await enter.enter('ada@example.com', 'the stranger chose this');
@@ -332,10 +332,19 @@ test('a take-over is heard once, with the account, and nothing else is: not a si
 	await enter.enterConfirmed('bo@example.com', { context: CONTEXT });
 	assert.deepEqual(heard, [made.user], 'a removed listener hears nothing');
 
-	enter.afterTakeOver(() => { throw new Error('the profile could not be cleared'); });
+	// A listener that fails leaves the account unproved, so the next confirmed sign-in takes it over again.
+	const failing = enter.afterTakeOver(() => { throw new Error('the profile could not be cleared'); });
+	const again: string[] = [];
+	enter.afterTakeOver((user) => { again.push(user); });
 	const third = await enter.enter('cy@example.com', 'the stranger chose this');
 	assert.ok('user' in third);
 	await assert.rejects(enter.enterConfirmed('cy@example.com', { context: CONTEXT }), /the profile could not be cleared/);
-	assert.equal((await userOf(store, third.user)).password, '', 'the account was taken over before the listener ran');
+	const left = await userOf(store, third.user);
+	assert.deepEqual([left.password, left.emailVerified], ['', false], 'the stranger is out, and the account is not yet the holder\'s');
+	assert.equal(await roles.may(third.user, 'verified'), false);
+	failing();
+	await enter.enterConfirmed('cy@example.com', { context: CONTEXT });
+	assert.deepEqual(again, [third.user, third.user], 'the next confirmed sign-in took it over again, and every listener heard it again');
+	assert.equal((await userOf(store, third.user)).emailVerified, true);
 	await store.stop();
 });
