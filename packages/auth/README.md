@@ -50,7 +50,7 @@ naming `notify/Send`.
 | `auth/Roles` | | `may(user, name)`, `grant(user, ...names)`, `revoke(user, ...names)`, `names(user)`; shares `roles:<user>` read-only under the topic `roles` on each connection and offers it again to every later share of the topic (a page that reconnects shares it twice), and a `call` answering the `implies` table |
 | `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email, and answers the `mark` its session is issued with; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `afterTakeOver(listener)` each account a confirmed address takes over; `POST /api/session` does the first and sets the cookie |
 | `auth/Check` | yes | `exists(email)`, and a `call` answering `{ exists }` for `{ email }` |
-| `auth/State` | | shares `state:<user>` from the store on the connection, under the topic `state` |
+| `auth/State` | | shares `state:<user>` from the store on the connection, under the topic `state`, within a byte budget (`bytes`, 65,536) and outside the paths the store indexes |
 
 And in `mail`, both naming `notify/Send` in their `deps`:
 
@@ -676,8 +676,15 @@ Six kinds of document in your store, named by prefix:
 - `roles:<user>`: `names`, what the person was granted, and `modifiedAt`. Shared to its own
   user under `roles`, refusing every commit. `auth:first` is the one-line marker that says a
   first sign-up has been seen.
-- `state:<user>`: whatever you keep per user. `auth/State` shares it under `state`, accepting
-  every commit, because it is theirs.
+- `state:<user>`: whatever you keep per user. `auth/State` shares it under `state` and accepts
+  the page's commits, because it is theirs, with two exceptions (design 339). A commit that writes
+  a key at the root that begins a path the store declares (`store.declared`: `user`, `kind`,
+  `email` and the rest your batteries spread in) is refused with `declared`, because the index
+  would answer the document as another kind; nest such a key inside an object of your own. A
+  commit that would take the document past `bytes` (65,536 unless configured; the document's size
+  now plus the commit's) is refused with `too-large`. A commit that only removes is never refused.
+  The history is trimmed to one entry when the connection ends, and whenever that connection's
+  commits pass the budget. A module's own write through the store is not checked.
 - `verify:<hash>` and `reset:<hash>`: `user`, `expires`, `createdAt`, and `taken` once it
   has been. Removed by the sweep once expired.
 

@@ -44,12 +44,12 @@
 		"@aweftjs/modules": "^0.1.1",
 		"@aweftjs/server": "^0.1.1",
 		"@aweftjs/store": "^0.1.1",
+		"@aweftjs/sync": "^0.1.1",
 		"@aweftjs/ui": "^0.1.1"
 	},
 	"devDependencies": {
 		"@aweftjs/build": "^0.1.1",
 		"@aweftjs/notify": "^0.1.1",
-		"@aweftjs/sync": "^0.1.1",
 		"@aweftjs/testing": "^0.1.1"
 	},
 	"aweft": {
