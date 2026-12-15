@@ -15,8 +15,13 @@ for the topic, as `refuse` answers one, and nothing is held for it:
 
 `unshared` is not called for an open answered this way. An open that pairs with a share at once
 is never refused by either bound: the link holds nothing for it that the share did not already
-make. Both numbers are `LinkOptions`, `waiting` and `nameBytes`, with those defaults. The server's
-connections take the defaults.
+make. Both numbers are `LinkOptions`, `waiting` and `nameBytes`, with those defaults.
+
+**The bounds guard an end from an other end it does not trust.** The server's connections take the
+defaults, because a page is anyone. A page's link in `@aweftjs/client` and a room's link in
+`@aweftjs/sandbox` set both to `Infinity`: the page trusts its server, and the room trusts its
+host, which opens every document it names at once while the room shares each only when a module
+asks for it.
 
 ## Why
 
@@ -37,7 +42,7 @@ that share and rejects its `ready`, so the page hears why.
 
 **At the link, not the server,** because the map is the link's, and a link between two processes
 of one application has the same exposure as a socket from a page. Both ends run the same rule
-(design 053).
+(design 053); which numbers an end gives it is that end's trust in the other.
 
 The fault reasons are new words for the reason a `fault` carries. `spec/replication.md` does not
 close that list, as design 310 records, so nothing in the spec changes.
@@ -51,9 +56,12 @@ A page that shares more than 64 names the server does not share yet has the 65th
 
 `packages/sync/tests/unshared.test.ts`: the 65th open is refused with `too-many-waiting` while 64
 stay held, an open again of a held name is not refused, an open that pairs at once is never
-refused, and a 257-byte name is refused with `name-too-long` while a 256-byte one of multi-byte
-characters is held. `packages/server/tests/offer.test.ts`: a socket with no account that opens
-more names than that is answered with `too-many-waiting`, and a call on it still answers.
+refused, a 257-byte name is refused with `name-too-long` while a 256-byte one of multi-byte
+characters is held, and a link given its own numbers holds by them.
+`packages/server/tests/offer.test.ts`: a socket with no account that opens more names than that is
+answered with `too-many-waiting`, and a call on it still answers.
+`packages/client/tests/client.test.ts` and `packages/sandbox/tests/documents.test.ts`: a server that
+shares 70 long names on the connection, and a host that names 70 documents, reach every one.
 
 ## What would reverse this
 
