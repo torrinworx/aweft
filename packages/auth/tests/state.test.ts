@@ -163,6 +163,9 @@ test('the history stays near the budget while a page replaces one value, and kee
 	assert.deepEqual(refused, []);
 	assert.equal(await store.head('state:u_eve'), 40);
 	assert.ok(await kept(store) <= 6, `at most the budget's worth of commits stays: ${String(await kept(store))}`);
+	doc.small = 1;
+	await settle();
+	assert.ok(await kept(store) > 1);
 	await end();
 	assert.equal(await kept(store), 1);
 	assert.equal(((await stored(store)).draft as string).slice(0, 3), '39 ', 'the document is whole');
