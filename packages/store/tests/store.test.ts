@@ -416,3 +416,15 @@ test('orphans and sweep go by reachability, so a detached branch is collected wh
 	assert.equal(await store.sweep(board), 3);
 	assert.deepEqual(store.orphans(board), []);
 });
+
+test('declared is the declaration createStore was given, and changing it is refused', async () => {
+	const given = { owner: ['owner'], author: ['meta', 'authorId'] };
+	const store = createStore({ driver: memoryDriver(), declare: given });
+	assert.deepEqual(store.declared, given);
+	assert.deepEqual(createStore({ driver: memoryDriver() }).declared, {});
+	assert.throws(() => { (store.declared as Record<string, string[]>).title = ['title']; }, TypeError);
+	assert.throws(() => { (store.declared.owner as string[]).push('more'); }, TypeError);
+	given.owner.push('changed');
+	assert.deepEqual(store.declared.owner, ['owner'], 'a copy, so the caller changing its object changes nothing');
+	await store.stop();
+});

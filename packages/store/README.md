@@ -110,6 +110,11 @@ from: handing it to a query with a different sort is refused (`reason: 'cursor'`
 `op` is `eq`, `gt`, `gte`, `lt` or `lte`. There is no offset, because an offset re-reads what
 you already saw.
 
+**A declared path is indexed on every document, whoever wrote it.** A document someone else may
+write, such as a person's own state, can put itself into the answers to a query for another kind
+of document. `store.declared` is the declaration `createStore` was given, frozen, so a rule that
+keeps a writer out of the index reads it rather than a list of its own (design 339).
+
 **The first condition is the one an index answers**, and it does the pruning. The rest narrow
 what it returned. So put the most selective condition first, and that is the whole of the
 tuning advice.

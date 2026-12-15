@@ -285,6 +285,18 @@ export interface Store {
 
 	/** The sequence of a document's most recent commit, or 0 when it has none. */
 	head(doc: string): Promise<number>;
+
+	/**
+	 * The paths this store indexes, by the name a query calls each one: the declaration
+	 * `createStore` was given, frozen.
+	 *
+	 * A module that lets someone else write a document reads it to keep that writer out of the
+	 * index, rather than keeping a list of its own that falls behind (design 339).
+	 *
+	 * Example:
+	 *   const indexed = new Set(Object.values(store.declared).map((path) => path[0]));
+	 */
+	readonly declared: Declaration;
 }
 
 /** What the application hears from a store. */
@@ -691,5 +703,6 @@ export const createStore = (
 	return {
 		open, receive, settled, since, truncate, orphans, sweep, find, scan, close, remove, stop,
 		head: driver.head.bind(driver),
+		declared: Object.freeze(Object.fromEntries(Object.entries(declare).map(([field, path]) => [field, Object.freeze([...path])]))),
 	};
 };
