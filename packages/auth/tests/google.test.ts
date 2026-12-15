@@ -307,3 +307,35 @@ test('two confirmed admissions of one address at once make one account', async (
 	assert.deepEqual([a.created, b.created], [true, false]);
 	await store.stop();
 });
+
+test('a take-over is heard once, with the account, and nothing else is: not a sign-in to a proven account, a new account or a password sign-in (design 334)', async () => {
+	const { store, enter } = await rig();
+	const heard: string[] = [];
+	const off = enter.afterTakeOver((user) => { heard.push(user); });
+	const made = await enter.enter('ada@example.com', 'the stranger chose this');
+	assert.ok('user' in made);
+	await enter.enter('ada@example.com', 'the stranger chose this');
+	assert.deepEqual(heard, [], 'a password sign-in is no take-over');
+
+	const taken = await enter.enterConfirmed('ada@example.com', { name: 'Ada', context: CONTEXT });
+	assert.ok('user' in taken && taken.created === false);
+	assert.equal(taken.mark, createHash('sha256').update('').digest('base64url'), 'the session it issues is tied to the emptied password');
+	assert.deepEqual(heard, [made.user]);
+	await enter.enterConfirmed('ada@example.com', { name: 'Ada', context: CONTEXT });
+	assert.deepEqual(heard, [made.user], 'a proven account is signed in, not taken over again');
+	await enter.enterConfirmed('new@example.com', { name: 'New', context: CONTEXT });
+	assert.deepEqual(heard, [made.user], 'a new account is a sign-up');
+
+	off();
+	const second = await enter.enter('bo@example.com', 'the stranger chose this');
+	assert.ok('user' in second);
+	await enter.enterConfirmed('bo@example.com', { context: CONTEXT });
+	assert.deepEqual(heard, [made.user], 'a removed listener hears nothing');
+
+	enter.afterTakeOver(() => { throw new Error('the profile could not be cleared'); });
+	const third = await enter.enter('cy@example.com', 'the stranger chose this');
+	assert.ok('user' in third);
+	await assert.rejects(enter.enterConfirmed('cy@example.com', { context: CONTEXT }), /the profile could not be cleared/);
+	assert.equal((await userOf(store, third.user)).password, '', 'the account was taken over before the listener ran');
+	await store.stop();
+});

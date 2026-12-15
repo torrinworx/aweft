@@ -48,7 +48,7 @@ naming `notify/Send`.
 | `auth/Gate` | | `identify` reads the session cookie; `access` allows a module that declares `public: true` to anyone, one that declares `needs` to a signed-in user holding the name, and any other module only to a signed-in user |
 | `auth/Session` | yes | `issue(user, mark?)`, `live(token)`, `revoke(token)`, `revokeAll(user, except?)`, `whoIs(request)`, `setCookie(token, request)`, a `call` answering `{ user }` for the asking connection, a `connection` hook that closes a session's sockets when it ends, and `DELETE /api/session` |
 | `auth/Roles` | | `may(user, name)`, `grant(user, ...names)`, `revoke(user, ...names)`, `names(user)`; shares `roles:<user>` read-only under the topic `roles` on each connection and offers it again to every later share of the topic (a page that reconnects shares it twice), and a `call` answering the `implies` table |
-| `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email, and answers the `mark` its session is issued with; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `POST /api/session` does the first and sets the cookie |
+| `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email, and answers the `mark` its session is issued with; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `afterTakeOver(listener)` each account a confirmed address takes over; `POST /api/session` does the first and sets the cookie |
 | `auth/Check` | yes | `exists(email)`, and a `call` answering `{ exists }` for `{ email }` |
 | `auth/State` | | shares `state:<user>` from the store on the connection, under the topic `state` |
 
@@ -443,6 +443,13 @@ one asks your `refuseSignUp` with an empty `extra` and `confirmed` true, then ma
 `emailVerified` true, `verified` granted and the name Google gave, and every `afterSignUp`
 listener hears it, so `atSignUp` finds it already verified and sends nothing. No password signs
 in to that account; the person sets one through forgot and reset if they want one.
+
+**A take-over is the application's to clean up** (design 334). What a stranger wrote into an
+account before its holder proved the address (a profile, a handle, settings, its state document)
+stays with the account. `Enter.afterTakeOver(listener)` hears the account's id each time
+`enterConfirmed` takes one over, once its password and sessions have ended; `enterConfirmed` waits
+for every listener, one that rejects rejects it with the account already taken over, and the
+function it answers removes the listener. Clear there what your application keeps per account.
 
 ## The client half
 
