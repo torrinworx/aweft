@@ -135,9 +135,13 @@ const start = async (load: Load): Promise<Throwaway> => {
 	// it is found and stopped.
 	const directory = mkdtempSync(join(tmpdir(), 'aweft-pg-'));
 	const port = await freePort();
+	// The cluster is deleted when its run ends, so nothing it writes has to survive a crash, and
+	// waiting for the disk is most of what a suite's writes cost. A query gets the same rows as before.
 	const cluster = new Embedded({
 		databaseDir: directory, port, ...credentials,
 		persistent: false, onLog: () => {}, onError: () => {},
+		initdbFlags: ['--no-sync'],
+		postgresFlags: ['-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off'],
 	});
 	try {
 		await cluster.initialise();

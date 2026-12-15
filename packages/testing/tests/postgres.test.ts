@@ -72,6 +72,29 @@ test('every pool listens for its own errors, so a dropped connection is not an u
 	}
 });
 
+test('a throwaway never waits for the disk, neither in initdb nor in the server', async () => {
+	const Real = (await import('embedded-postgres')).default;
+	let initdb: readonly string[] = [];
+	class Recorded extends Real {
+		constructor(options: ConstructorParameters<typeof Real>[0]) {
+			super(options);
+			initdb = options?.initdbFlags ?? [];
+		}
+	}
+	const db = await throwaway((name) => (name === 'pg' ? import('pg') : Promise.resolve({ default: Recorded })));
+	try {
+		const pool = await db.pool();
+		const shown = async (name: string): Promise<unknown> => (await pool.query(`SHOW ${name}`)).rows[0]?.[name];
+		assert.deepEqual(
+			[await shown('fsync'), await shown('synchronous_commit'), await shown('full_page_writes')],
+			['off', 'off', 'off'],
+		);
+		assert.equal(initdb.includes('--no-sync'), true, `initdb was given ${JSON.stringify(initdb)}`);
+	} finally {
+		await db.stop();
+	}
+});
+
 test('a peer that will not load refuses with the name to install', async () => {
 	await assert.rejects(
 		() => throwaway(() => Promise.reject(new Error('not here'))),
