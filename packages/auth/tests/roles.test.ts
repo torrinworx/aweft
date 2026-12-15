@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { createArray } from '@aweftjs/core';
+import { createStore, memoryDriver } from '@aweftjs/store';
 
+import { paths } from '../src/index.ts';
 import type { Roles } from '../src/index.ts';
 import type { Enter } from '../src/modules/Enter.ts';
 import type { Session } from '../src/modules/Session.ts';
@@ -216,4 +218,65 @@ test('the connection shares roles:<user> read-only, and a grant reaches the page
 	anonymous.socket.close();
 	await server.stop();
 	await store.stop();
+});
+
+// Two `auth/Roles` over one driver stand for two processes on one database: the site, and a
+// script or the other version during a deploy (design 340). The site holds the person's document
+// open for their connection, as it does for every signed-in socket.
+const twoProcesses = async () => {
+	const driver = memoryDriver();
+	const siteStore = createStore({ driver, declare: paths });
+	const scriptStore = createStore({ driver, declare: paths });
+	const { instance: site } = await module<Roles>('Roles', siteStore);
+	const { instance: script } = await module<Roles>('Roles', scriptStore);
+	const end = await site.connection({ link: { share: () => ({}) } as never, request: new Request('http://x/ws'), context: { user: 'u_eve', session: 's' }, close: () => {} });
+	// The document the site holds open, as the page reads it.
+	const open = async (): Promise<string[]> => {
+		const handle = await siteStore.open('roles:u_eve');
+		const names = [...((handle.root as { names?: string[] }).names ?? [])];
+		await siteStore.close(handle);
+		return names;
+	};
+	const stop = async () => { await end(); await siteStore.stop(); await scriptStore.stop(); };
+	return { site, script, siteStore, open, stop };
+};
+
+test('a revoke or a grant another process writes is answered at once while this process holds the document open', async () => {
+	const { site, script, stop } = await twoProcesses();
+	await script.grant('u_eve', 'admin');
+	assert.equal(await site.may('u_eve', 'admin'), true);
+	await script.revoke('u_eve', 'admin');
+	assert.equal(await site.may('u_eve', 'admin'), false, 'the revoke is seen with the socket still open');
+	assert.deepEqual(await site.names('u_eve'), []);
+	await script.grant('u_eve', 'reports');
+	assert.equal(await site.may('u_eve', 'reports.monthly'), true, 'and so is a grant');
+	await stop();
+});
+
+test('a revoke made here after another process granted removes the name it does not know', async () => {
+	const { site, script, open, stop } = await twoProcesses();
+	await site.grant('u_eve', 'verified');
+	await script.grant('u_eve', 'admin');
+	await site.revoke('u_eve', 'admin');
+	assert.equal(await script.may('u_eve', 'admin'), false, 'what is stored no longer holds it');
+	assert.equal(await site.may('u_eve', 'admin'), false);
+	assert.deepEqual(await open(), ['verified'], 'the open document says what is stored');
+	await stop();
+});
+
+test('a grant made here after another process revoked does not bring the revoked name back', async () => {
+	const { site, script, open, stop } = await twoProcesses();
+	await script.grant('u_eve', 'admin');
+	assert.equal(await site.may('u_eve', 'admin'), true);
+	assert.deepEqual(await open(), [], 'the open document is behind');
+	await script.revoke('u_eve', 'admin');
+	await site.grant('u_eve', 'verified');
+	assert.equal(await site.may('u_eve', 'admin'), false);
+	assert.deepEqual(await script.names('u_eve'), ['verified']);
+	assert.deepEqual(await open(), ['verified']);
+	// The open document is what is stored again, so the next write elsewhere is read on top of it.
+	await script.revoke('u_eve', 'verified');
+	await script.grant('u_eve', 'reports');
+	assert.deepEqual(await site.names('u_eve'), ['reports']);
+	await stop();
 });

@@ -121,6 +121,15 @@ revoke is seen by the next call, request or connection the person makes, and by 
 have open, through the share. A module with no `needs` costs nothing new; a gated one costs one
 document read per check.
 
+That holds when another process wrote the names: a script, or the other version during a deploy.
+The connection keeps `roles:<user>` open, and the store tells it nothing of another process's
+write, so a check compares the stored head with the open document's and, when they differ,
+answers from the commits written since (design 340). The page's copy of the names catches up at
+this process's next grant or revoke for the person, which writes the list whole, or at their next
+connection. One window is left: a grant or revoke here that lands within the same few milliseconds
+as another process's write to the same person can leave this process's copy without that write
+until the person's sockets close.
+
 **Who grants is yours.** No route ships. `grant` and `revoke` are for a module of your own,
 inside the process, which is the one place the security suite's administrator case says a
 grant can come from. `first` goes to the first person to sign up after the module is loaded on

@@ -1,9 +1,10 @@
 // auth/Roles: the names a person holds, kept in `roles:<user>` and read live (design 289).
 
 import { codecError } from '@aweftjs/codec';
-import { atomic, createArray } from '@aweftjs/core';
+import { apply, atomic, createArray, fromSnapshot, snapshot } from '@aweftjs/core';
 import type { ModuleProps } from '@aweftjs/modules';
 import type { Connection, Offer } from '@aweftjs/server';
+import type { Handle } from '@aweftjs/store';
 
 import { type AuthContext, userOf } from '../context.ts';
 import { type Implies, holds, isName } from '../names.ts';
@@ -106,25 +107,47 @@ export default async ({ config, ...props }: ModuleProps): Promise<Roles> => {
 		if (hits.some((hit) => hit.doc.startsWith('user:'))) await writeFirst(null);
 	}
 
+	// The names as stored. A document this process holds open for a connection is not told of
+	// another process's write, so what was written since is applied to a copy of it (design 340).
+	const stored = async (handle: Handle): Promise<string[]> => {
+		const copy = fromSnapshot(snapshot(handle.root)) as Partial<RolesDocument>;
+		for (const { commit } of await store.since(handle.doc, handle.seq)) apply(copy, commit);
+		return [...(copy.names ?? [])];
+	};
+
+	// Undefined when the open document is what is stored.
+	const behind = async (handle: Handle): Promise<string[] | undefined> =>
+		await store.head(handle.doc) === handle.seq ? undefined : stored(handle);
+
 	// `open` creates a document, and a check must not write one per person it asks about.
 	const granted = async (user: string): Promise<string[]> => {
 		if (await store.head(doc(user)) === 0) return [];
 		const handle = await store.open(doc(user));
-		const held = [...((handle.root as Partial<RolesDocument>).names ?? [])];
-		await store.close(handle);
-		return held;
+		try {
+			return await behind(handle) ?? [...((handle.root as Partial<RolesDocument>).names ?? [])];
+		} finally {
+			await store.close(handle);
+		}
 	};
 
 	const write = async (user: string, change: (names: string[]) => void): Promise<void> => {
 		const handle = await store.open(doc(user));
-		const root = handle.root as Partial<RolesDocument>;
-		atomic(() => {
-			if (root.names === undefined) root.names = createArray<string>() as string[];
-			change(root.names);
-			root.modifiedAt = Date.now();
-		});
-		await store.settled(handle);
-		await store.close(handle);
+		try {
+			const root = handle.root as Partial<RolesDocument>;
+			const fresh = await behind(handle);
+			atomic(() => {
+				// A copy behind the store does not know the slots another process wrote, and a revoke
+				// through it would miss a name granted there. So the list goes whole, from what is
+				// stored, and the open document says what is stored again.
+				if (fresh !== undefined) root.names = createArray(fresh) as string[];
+				else if (root.names === undefined) root.names = createArray<string>() as string[];
+				change(root.names);
+				root.modifiedAt = Date.now();
+			});
+			await store.settled(handle);
+		} finally {
+			await store.close(handle);
+		}
 	};
 
 	const grant = async (user: string, ...names: string[]): Promise<void> => {
