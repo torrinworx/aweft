@@ -1,5 +1,5 @@
 export { createStore } from './store.ts';
-export type { Handle, Held, Store } from './store.ts';
+export type { Handle, Held, Store, StoreHandlers } from './store.ts';
 
 export { memoryDriver } from './memory.ts';
 

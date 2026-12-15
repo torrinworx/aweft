@@ -50,7 +50,7 @@ naming `notify/Send`.
 | `auth/Roles` | | `may(user, name)`, `grant(user, ...names)`, `revoke(user, ...names)`, `names(user)`; shares `roles:<user>` read-only under the topic `roles` on each connection and offers it again to every later share of the topic (a page that reconnects shares it twice), and a `call` answering the `implies` table |
 | `auth/Enter` | yes | `enter(email, password)` signs in, or signs up when nobody has the email, and answers the `mark` its session is issued with; `checkPassword(password)` answers the reasons the rules refuse one; `afterSignUp(listener)` hears each account it makes; `afterTakeOver(listener)` each account a confirmed address takes over; `POST /api/session` does the first and sets the cookie |
 | `auth/Check` | yes | `exists(email)`, and a `call` answering `{ exists }` for `{ email }` |
-| `auth/State` | | shares `state:<user>` from the store on the connection, under the topic `state` |
+| `auth/State` | | shares `state:<user>` from the store on the connection, under the topic `state`, within a byte budget (`bytes`, 65,536) and outside the paths the store indexes |
 
 And in `mail`, both naming `notify/Send` in their `deps`:
 
@@ -120,6 +120,18 @@ check as a plain function, exported from the root for code that already holds a 
 revoke is seen by the next call, request or connection the person makes, and by the page they
 have open, through the share. A module with no `needs` costs nothing new; a gated one costs one
 document read per check.
+
+That holds when another process wrote the names: a script, or the other version during a deploy.
+The connection keeps `roles:<user>` open, and the store tells it nothing of another process's
+write, so a check compares the stored head with the open document's and, when they differ,
+answers from the commits written since, laid over the open document slot by slot as the store
+writes rows (design 340). The page's copy of the names catches up at this process's next grant or
+revoke for the person, which writes the list whole, or at their next connection. Grants and
+revokes for one person run one at a time in a process. Two things are left. A grant or revoke here
+that lands within the same few milliseconds as another process's write to the same person can
+leave this process's copy without that write until the person's sockets close. And the history of
+`roles:` documents has to stay whole: trimmed past what a process holds, its checks, grants and
+revokes for that person throw `truncated` until the person's sockets close.
 
 **Who grants is yours.** No route ships. `grant` and `revoke` are for a module of your own,
 inside the process, which is the one place the security suite's administrator case says a
@@ -676,8 +688,22 @@ Six kinds of document in your store, named by prefix:
 - `roles:<user>`: `names`, what the person was granted, and `modifiedAt`. Shared to its own
   user under `roles`, refusing every commit. `auth:first` is the one-line marker that says a
   first sign-up has been seen.
-- `state:<user>`: whatever you keep per user. `auth/State` shares it under `state`, accepting
-  every commit, because it is theirs.
+- `state:<user>`: whatever you keep per user. `auth/State` shares it under `state` and accepts
+  the page's commits, because it is theirs, with three exceptions (design 339). A commit is
+  refused with `declared` when it writes a key at the root that begins a path the store declares
+  (`store.declared`: `user`, `kind`, `email` and the rest your batteries spread in), because the
+  index would answer the document as another kind; nest such a key inside an object of your own.
+  It is refused with `too-large` when it would take the document past `bytes` (65,536 unless
+  configured). The size is the document's bytes when last measured plus the bytes of every commit
+  written since, and the document is measured again when a commit would pass the budget, once
+  the page has sent as many bytes as the last measure found, or 100 ms on; so near the budget a
+  commit can be refused that would just fit. And it is refused with `swept` when it attaches again
+  something the page removed and a trim has since let go of. A commit that only removes is never
+  refused. The history is trimmed to one entry, and what the page replaced or removed is swept
+  from the rows, when the connection ends and whenever that connection's commits pass the budget.
+  A refused commit stays in the page's own copy, which the server's document does not hold, until
+  the page yields (the `@aweftjs/sync` README, Conflicts, and who yields). A module's own write
+  through the store is not checked: a declared key it writes there is indexed as any document's is.
 - `verify:<hash>` and `reset:<hash>`: `user`, `expires`, `createdAt`, and `taken` once it
   has been. Removed by the sweep once expired.
 

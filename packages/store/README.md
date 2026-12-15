@@ -38,6 +38,29 @@ commit that applies whole or not at all.
 **Finishing.** `close(handle)` lets go of one document. `stop()` ends the whole store and the
 driver with it; nothing can be opened afterwards.
 
+**A write that fails stops that document saving.** The commits behind it are skipped, so what is
+stored is no longer what the document says, and `settled`, `receive`, `sweep`, `close` and `stop`
+throw that failure from then on. Close every handle on it and open it again, which rebuilds it from
+what is stored. The store says so the moment it happens, once, by the document's name (design 338):
+
+```ts
+const store = createStore({
+	driver,
+	handlers: { failed: (doc, error) => { log.error(`${doc} stopped saving`, error); void reopen(doc); } },
+});
+
+// The board's one handle, held for the life of the process.
+const reopen = async (doc: string): Promise<void> => {
+	await store.close(board).catch(() => {});   // close throws the failure it already reported
+	board = await store.open(doc);               // rebuilt from what is stored
+};
+```
+
+The open has to come after the close has finished, and after every other handle on the document
+is closed too: until the last one goes, `open` hands back the same failed copy, and the handler
+is not called for it again. Without `handlers.failed` the store writes the name and the error with
+`console.error`. A handler that throws is raised on a fresh task.
+
 ## What it holds
 
 Three things, one job each.
@@ -94,6 +117,11 @@ from: handing it to a query with a different sort is refused (`reason: 'cursor'`
 
 `op` is `eq`, `gt`, `gte`, `lt` or `lte`. There is no offset, because an offset re-reads what
 you already saw.
+
+**A declared path is indexed on every document, whoever wrote it.** A document someone else may
+write, such as a person's own state, can put itself into the answers to a query for another kind
+of document. `store.declared` is the declaration `createStore` was given, frozen, so a rule that
+keeps a writer out of the index reads it rather than a list of its own (design 339).
 
 **The first condition is the one an index answers**, and it does the pruning. The rest narrow
 what it returned. So put the most selective condition first, and that is the whole of the

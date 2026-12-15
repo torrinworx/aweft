@@ -198,6 +198,11 @@ with it would wait for good.
 When every module declines, or the gate skips them all, nothing is sent. The page's share waits, as
 it always has, so a share a `call` makes later still pairs with it.
 
+A connection holds at most 64 such waiting shares, and none whose name is longer than 256 bytes of
+UTF-8. Past either, the page's share ends at once with `too-many-waiting` or `name-too-long`, no
+module is asked, and the connection stays open (design 337). A share that pairs at once with one
+the server already made is never refused this way.
+
 An application with no `offer` sends nothing new when a page shares a name nobody shares. Two
 changes to the link reach it anyway, both in cases that were broken before (design 310). First,
 when one end leaves a share before the other end shares the name, the later share no longer pairs
@@ -356,8 +361,9 @@ try {
 
 An ask for an offered document over the count ends the page's share with `limit` the same way.
 Nothing runs for either, and the connection stays open. `limits: { calls: false }` removes the
-count. The link's own frames are not counted: a frame is bounded by `maxPayload` and a commit
-lands only where a share's `accept` allows. The value is ten times the request count, because
+count. The link's own frames are not counted: a frame is bounded by `maxPayload`, a commit
+lands only where a share's `accept` allows, and the shares a page leaves waiting are bounded as
+above. The value is ten times the request count, because
 one page load is a few requests and the page then asks a read per cell. People behind one
 address share it, so set your own once you know your pages.
 

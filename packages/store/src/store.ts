@@ -285,6 +285,29 @@ export interface Store {
 
 	/** The sequence of a document's most recent commit, or 0 when it has none. */
 	head(doc: string): Promise<number>;
+
+	/**
+	 * The paths this store indexes, by the name a query calls each one: the declaration
+	 * `createStore` was given, frozen.
+	 *
+	 * A module that lets someone else write a document reads it to keep that writer out of the
+	 * index, rather than keeping a list of its own that falls behind (design 339).
+	 *
+	 * Example:
+	 *   const indexed = new Set(Object.values(store.declared).map((path) => path[0]));
+	 */
+	readonly declared: Declaration;
+}
+
+/** What the application hears from a store. */
+export interface StoreHandlers {
+	/**
+	 * A write of `doc` failed. From then on that document saves nothing until every handle on it
+	 * is closed and it is opened again, which rebuilds it from what is stored. Called once, the
+	 * moment it fails, for each time the document is opened and then fails (design 338). Without a
+	 * handler the store writes the name and the error with `console.error`.
+	 */
+	readonly failed?: ((doc: string, error: Error) => void) | undefined;
 }
 
 /**
@@ -293,6 +316,7 @@ export interface Store {
  * Params:
  *   driver: where the documents go
  *   declare: the paths to index, by the name a query calls each one
+ *   handlers: `failed`, told the name of a document that stops saving
  *
  * Returns: a store. Every document it opens is cached by name, so opening one twice hands
  * back the same live observable and the same handle, reference counted.
@@ -307,7 +331,7 @@ export interface Store {
  *   await store.settled(board);
  */
 export const createStore = (
-	{ driver, declare = {} }: { driver: Driver; declare?: Declaration },
+	{ driver, declare = {}, handlers = {} }: { driver: Driver; declare?: Declaration; handlers?: StoreHandlers },
 ): Store => {
 	checkDeclaration(declare);
 	const open_ = new Map<string, State>();
@@ -361,6 +385,25 @@ export const createStore = (
 		});
 	};
 
+	// The first failure is held, and the application hears it now rather than at the next
+	// `settled`, which for a document held open for the life of a process may be never (design
+	// 338). Told on a fresh task: the swept case is inside the document's own watcher.
+	const latch = (state: State, error: Error): void => {
+		if (state.failure !== null) return;
+		state.failure = error;
+		queueMicrotask(() => {
+			if (handlers.failed === undefined) {
+				console.error(`store: ${state.doc} saves nothing more until it is opened again, because a write failed:`, error);
+				return;
+			}
+			try {
+				handlers.failed(state.doc, error);
+			} catch (thrown) {
+				queueMicrotask(() => { throw thrown; });
+			}
+		});
+	};
+
 	/** Persist in the order the commits happened, and hold the first failure. */
 	const enqueue = (state: State, commit: Commit): void => {
 		// A local re-attach of a swept observable is the same loss as the remote one, one layer
@@ -368,13 +411,13 @@ export const createStore = (
 		// empty. `receive` can refuse before applying; a local write has already happened, so
 		// the only honest answer is the latch every unpersistable write takes.
 		for (const id of attachedBy(commit)) {
-			if (state.swept.has(id) && state.failure === null) state.failure = sweptAway(id);
+			if (state.swept.has(id)) latch(state, sweptAway(id));
 		}
 
 		state.queue = state.queue.then(async () => {
 			if (state.failure !== null) return;
 			try { await persist(state, commit); }
-			catch (e) { state.failure = e as Error; }
+			catch (e) { latch(state, e as Error); }
 		});
 	};
 
@@ -660,5 +703,6 @@ export const createStore = (
 	return {
 		open, receive, settled, since, truncate, orphans, sweep, find, scan, close, remove, stop,
 		head: driver.head.bind(driver),
+		declared: Object.freeze(Object.fromEntries(Object.entries(declare).map(([field, path]) => [field, Object.freeze([...path])]))),
 	};
 };

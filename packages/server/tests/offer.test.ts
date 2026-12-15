@@ -415,6 +415,22 @@ test('an application with no offer hook sends nothing for a name nobody shares, 
 	await server.stop();
 });
 
+// The server's connections take the link's bounds (design 337), so a page with no account cannot
+// make the server hold every name it asks for.
+test('a page asking for more names than the link holds is answered too-many-waiting, and its calls still answer', async () => {
+	const { server, client } = await started({ 'a/Plain': instance(() => ({ public: true, call: () => 'x' })) });
+	const shares = Array.from({ length: 70 }, (_, n) => client.link.share<Doc>(`ask:${String(n)}`));
+	const long = client.link.share<Doc>(`ask:${'x'.repeat(300)}`);
+	const states = await Promise.all([...shares, long].map((share) => state(share.ready)));
+	assert.equal(states.slice(0, 64).every((held) => held === 'waiting'), true, 'the first 64 wait for a share');
+	assert.deepEqual(states.slice(64, 70).map((held) => typeof held === 'object' && 'error' in held && reasonOf(held.error)), Array(6).fill('too-many-waiting'));
+	const turned = states[70]!;
+	assert.equal(typeof turned === 'object' && 'error' in turned && reasonOf(turned.error), 'name-too-long');
+	assert.equal(await client.asks.ask('a/Plain'), 'x', 'the connection is still open');
+	client.socket.close();
+	await server.stop();
+});
+
 test('without a failed handler an offer that throws is written to the console and the process goes on', () => {
 	const helpers = new URL('./helpers.ts', import.meta.url).href;
 	const script = `

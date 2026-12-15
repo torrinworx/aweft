@@ -304,7 +304,9 @@ export const createClient = (options: ClientOptions = {}): Client => {
 			return;
 		}
 		const live: Live = {
-			socket, link: connect(fromWebSocket(socket)), asks: requests(socket), open: false,
+			// The page trusts its server, so it holds every open the server sends before the page
+			// shares that name (design 337).
+			socket, link: connect(fromWebSocket(socket), { waiting: Infinity, nameBytes: Infinity }), asks: requests(socket), open: false,
 			heard: Date.now(), asking: 0, probing: false,
 		};
 		current = live;

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 
 import { alias, apply, atomic, createArray, createObject, observer, parentOf, textIdOf } from '@aweftjs/core';
 import type { Commit } from '@aweftjs/codec';
@@ -92,6 +93,93 @@ test('a failed write is terminal, and is not handed to only the first caller', a
 	root.third = 3;
 	await assert.rejects(() => store.settled(h), /boom/, 'the failure stays, because what is stored is behind');
 	await assert.rejects(() => store.receive(h, capture(root, () => { root.fourth = 4; })[0]!), /boom/);
+});
+
+// A document held open for the life of a process stopped saving after one failed write, and
+// nothing said so until something next called `settled` on it (design 338).
+test('a failed write names its document to handlers.failed once, the moment it fails', async () => {
+	const inner = memoryDriver();
+	let fail = false;
+	const driver: Driver = { ...inner, write: async (w) => { if (fail) throw new Error('pool timed out'); return inner.write(w); } };
+	const heard: string[] = [];
+	const store = createStore({ driver, handlers: { failed: (doc, error) => { heard.push(`${doc}: ${error.message}`); } } });
+	const kept = await store.open('kept');
+	const h = await store.open('scheduler');
+	const root = h.root as Doc;
+	root.first = 1;
+	await store.settled(h);
+	assert.deepEqual(heard, []);
+
+	fail = true;
+	root.second = 2;
+	root.third = 3;
+	await new Promise((done) => { setTimeout(done, 5); });
+	assert.deepEqual(heard, ['scheduler: pool timed out'], 'heard before anyone asked, and once for the two commits');
+
+	fail = false;
+	root.fourth = 4;
+	(kept.root as Doc).fine = true;
+	await store.settled(kept);
+	await assert.rejects(() => store.settled(h), /pool timed out/, 'the latch is as it was');
+	assert.deepEqual(heard, ['scheduler: pool timed out'], 'a skipped commit is not heard again, and another document saves');
+
+	// Closed and opened again, it is what was stored, it saves, and a second failure is heard again.
+	await assert.rejects(() => store.close(h), /pool timed out/);
+	const again = await store.open('scheduler');
+	assert.deepEqual({ ...(again.root as Doc) }, { first: 1 });
+	(again.root as Doc).fifth = 5;
+	await store.settled(again);
+	fail = true;
+	(again.root as Doc).sixth = 6;
+	await new Promise((done) => { setTimeout(done, 5); });
+	assert.deepEqual(heard, ['scheduler: pool timed out', 'scheduler: pool timed out']);
+});
+
+test('re-attaching a swept observable is heard as a document that stopped saving', async () => {
+	const heard: string[] = [];
+	const store = createStore({ driver: memoryDriver(), handlers: { failed: (doc, error) => { heard.push(`${doc} ${String((error as { reason?: string }).reason)}`); } } });
+	const board = await store.open('board');
+	const child = createObject<Doc>({ a: 1 });
+	(board.root as Doc).child = child;
+	await store.settled(board);
+	delete (board.root as Doc).child;
+	await store.settled(board);
+	assert.equal(await store.sweep(board), 1);
+
+	(board.root as Doc).child = child;
+	await new Promise((done) => { setTimeout(done, 5); });
+	assert.deepEqual(heard, ['board detached-elsewhere']);
+	// Attached again after the failure: the document already stopped saving, and is not heard twice.
+	delete (board.root as Doc).child;
+	(board.root as Doc).child = child;
+	await new Promise((done) => { setTimeout(done, 5); });
+	assert.deepEqual(heard, ['board detached-elsewhere']);
+});
+
+test('with no handler a failed write is written to the console by name, and a handler that throws is raised on a fresh task', () => {
+	const script = `
+		import { createStore, memoryDriver } from ${JSON.stringify(new URL('../src/index.ts', import.meta.url).href)};
+		const inner = memoryDriver();
+		const driver = { ...inner, write: async () => { throw new Error('boom'); } };
+		const said = [];
+		console.error = (...args) => { said.push(args.map((arg) => arg instanceof Error ? arg.message : String(arg)).join(' ')); };
+		const quiet = createStore({ driver });
+		const one = await quiet.open('board:quiet');
+		one.root.x = 1;
+		const raised = [];
+		process.on('uncaughtException', (error) => { raised.push(error.message); });
+		const loud = createStore({ driver, handlers: { failed: () => { throw new Error('the handler broke'); } } });
+		const two = await loud.open('board:loud');
+		two.root.x = 1;
+		await new Promise((done) => { setTimeout(done, 20); });
+		process.stdout.write(JSON.stringify({ said, raised }));
+	`;
+	const child = spawnSync(process.execPath, ['--input-type=module', '--conditions=aweft-source', '-e', script], { encoding: 'utf8' });
+	assert.equal(child.status, 0, child.stderr);
+	const { said, raised } = JSON.parse(child.stdout) as { said: string[]; raised: string[] };
+	assert.equal(said.length, 1);
+	assert.match(said[0]!, /board:quiet saves nothing more until it is opened again, because a write failed: boom/);
+	assert.deepEqual(raised, ['the handler broke']);
 });
 
 test('a path declared after a document exists is written on the next commit', async () => {
