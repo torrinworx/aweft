@@ -21,7 +21,7 @@ import { mutable } from '@aweftjs/core';
 import { createDocument, parseHtml, toHtml } from '@aweftjs/dom';
 import type { ElementLike, LightElement, NodeLike } from '@aweftjs/dom';
 import { Markdown, TextModifiers, Typography, context, h, hydrate, mount, parseBlocks, render, slugger } from '@aweftjs/ui';
-import type { Block, CodeBlock, Render } from '@aweftjs/ui';
+import type { Block, CodeBlock, MarkdownProps, Render } from '@aweftjs/ui';
 
 // The task-box rewrite is not on the surface. The test reads it through the file, as an
 // `internal.*` file would.
@@ -576,10 +576,12 @@ test('what the design leaves as text is text: an image inside a sentence, a foot
 	assert.deepEqual(tags((paragraph as unknown as NodeLike).firstChild), [], 'no element was made for any of them');
 	assert.equal(paragraph.textContent, source);
 	own.stop();
-	// An image's address is not a bare URL after its `(`, and a backslash in front of the backslash
-	// before it leaves it an image.
-	const image = 'A pin ![pin](https://example.com/pin.png) here and \\\\![b](https://example.com/b.png) there';
-	assert.deepEqual(drawn(image), { text: image.replace('\\\\', '\\'), links: [] });
+	// An image's address is not a bare URL after its `(`, with or without the written link, and a
+	// backslash in front of the backslash before it leaves it an image.
+	for (const without of [[], ['link']]) {
+		const image = 'A pin ![pin](https://example.com/pin.png) here and \\\\![b](https://example.com/b.png) there';
+		assert.deepEqual(drawn(image, { without }), { text: image.replace('\\\\', '\\'), links: [] }, `without ${JSON.stringify(without)}`);
+	}
 });
 
 // --- autolinks, bare URLs and escapes (design 341) -----------------------------------------------
@@ -653,6 +655,46 @@ test('an autolink or an escaped destination whose scheme would run something is 
 	const source = '<javascript:alert(1)> and <ftp://example.com> and <data:text/html,x> and [run](javascript\\:alert(1)) and [run](\u0001javascript\\:alert(1))';
 	assert.deepEqual(drawn(source), { text: source, links: [] });
 	assert.deepEqual(drawn('<tel:+15195550100>'), { text: 'tel:+15195550100', links: [['tel:+15195550100', 'tel:+15195550100']] });
+});
+
+test('without leaves each named rule out, and what it would have read is the characters written', () => {
+	const source = '`code` [link](https://example.com/a) <https://example.com/b> https://example.com/c \\* **bold** *italic*';
+	const all = page(h(Markdown, { source }));
+	const tagsOf = (root: LightElement): string[] => tags(elements(root.firstChild).find((element) => element.localName === 'p')!.firstChild as unknown as NodeLike);
+	assert.deepEqual(tagsOf(all.root), ['code', 'a', 'a', 'a', 'strong', 'em']);
+	all.stop();
+	const left: readonly [NonNullable<MarkdownProps['without']>[number], string[], string][] = [
+		['code', ['a', 'a', 'a', 'strong', 'em'], '`code`'],
+		// The address inside the parentheses is a bare URL after `(`, so it is still a link.
+		['link', ['code', 'a', 'a', 'a', 'strong', 'em'], '[link](https://example.com/a)'],
+		['autolink', ['code', 'a', 'a', 'strong', 'em'], '<https://example.com/b>'],
+		['url', ['code', 'a', 'a', 'strong', 'em'], 'https://example.com/c'],
+		['escape', ['code', 'a', 'a', 'a', 'strong', 'em'], '\\*'],
+		['bold', ['code', 'a', 'a', 'a', 'em'], '**bold**'],
+		['italic', ['code', 'a', 'a', 'a', 'strong'], '*italic*'],
+	];
+	for (const [rule, expectedTags, written] of left) {
+		const own = page(h(Markdown, { source, without: [rule] }));
+		assert.deepEqual(tagsOf(own.root), expectedTags, `without ${rule}`);
+		assert.ok(String(own.root.textContent).includes(written), `without ${rule}, ${written} is the characters written`);
+		assert.equal(own.root.getAttribute('without'), null, 'and the prop is not an attribute');
+		own.stop();
+	}
+	// With `link` left out, a bare URL is still a link, so the address a link's text hid is shown.
+	assert.deepEqual(drawn('[a](https://example.com/a) https://example.com/b', { without: ['link'] }),
+		{ text: '[a](https://example.com/a) https://example.com/b', links: [['https://example.com/a', 'https://example.com/a'], ['https://example.com/b', 'https://example.com/b']] });
+});
+
+test('both and a link inside a bold run follow the rules a page left in', () => {
+	assert.deepEqual(tags(page(h(Markdown, { source: '***both***', without: ['bold'] })).root.firstChild), ['p']);
+	assert.deepEqual(tags(page(h(Markdown, { source: '***both***', without: ['italic'] })).root.firstChild), ['p']);
+	assert.deepEqual(tags(page(h(Markdown, { source: '***both***' })).root.firstChild), ['p', 'strong', 'em']);
+	assert.deepEqual(drawn('**see https://example.com**', { without: ['url'] }), { text: 'see https://example.com', links: [] });
+});
+
+test('a without that names no rule it knows is refused, and the message names the rules', () => {
+	assert.throws(() => { page(h(Markdown, { source: 'x', without: ['bolds'] as never })).stop(); }, /without names rules from code, link, autolink, url, escape, bold, italic, and \["bolds"\]/);
+	assert.throws(() => { page(h(Markdown, { source: 'x', without: 'bold' as never })).stop(); }, /is not a list of those/);
 });
 
 test('a figure is the elements the design names, with and without a caption and a size, and a video by its extension', () => {

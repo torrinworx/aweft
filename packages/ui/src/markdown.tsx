@@ -1,6 +1,6 @@
 // A markdown string as themed blocks, the inline syntax as modifiers (design 288), a figure and a
 // nested list among the blocks (design 296), autolinks, bare URLs and escapes among the inline
-// forms (design 341).
+// forms, any of which a page leaves out by name (design 341).
 //
 // The blocks are `markdown-blocks.ts`; this file turns each one into elements and runs the text
 // through `Typography`, under a `TextModifiers` list that is the application's own modifiers
@@ -26,6 +26,8 @@ export interface MarkdownProps {
 	readonly source?: unknown;
 	/** Modifiers run ahead of the markdown's own, so an application's patterns work inside it. Absent, the render's `TextModifiers` list. A cell is read when the component mounts. */
 	readonly modifiers?: unknown;
+	/** Inline rules left out, so what each would read is the characters written: `code`, `link` (`[text](href)`), `autolink` (`<https://...>`), `url` (a bare URL), `escape`, `bold`, `italic`. Absent, every rule runs. Read when the component mounts. */
+	readonly without?: readonly ('code' | 'link' | 'autolink' | 'url' | 'escape' | 'bold' | 'italic')[];
 	/** What a fenced block's body becomes. Absent, the text as it stands. */
 	readonly code?: (text: string, language: string | null) => unknown;
 	/** What a block becomes, in its place with nothing around it. `null` draws nothing, and `undefined` keeps the block as drawn here. */
@@ -36,6 +38,9 @@ export interface MarkdownProps {
 	readonly theme?: unknown;
 	readonly [prop: string]: unknown;
 }
+
+type Rule = NonNullable<MarkdownProps['without']>[number];
+const RULES: ReadonlySet<string> = new Set<Rule>(['code', 'link', 'autolink', 'url', 'escape', 'bold', 'italic']);
 
 // The double form exists to hold a backtick, so one may sit inside it; the single form holds none.
 const CODE_SPAN = /``(?:[^`\n]|`(?!`))+?``|`[^`\n]+`/g;
@@ -63,19 +68,21 @@ const ITALIC = /(?<![\w*\\])\*(?!\s)[^*\n]+?(?<![\s\\])\*(?![\w*])|(?<![\w_\\])_
 const link = (href: string, ...children: unknown[]): unknown => h('a', { theme: 'markdown_link', href }, ...children);
 
 /**
- * The markdown modifiers, over a list that already holds the application's own.
+ * The markdown modifiers a page did not leave out, over a list that already holds the
+ * application's own.
  *
  * Each one that holds text runs a list again over it, which is the whole list including itself:
  * the outer match has consumed its own delimiters, so the inner text cannot match it again at
  * the same place. A link's text runs a second list with no rule that makes a link, because an
  * `<a>` inside an `<a>` is not markup a browser keeps.
  */
-const withMarkdown = (own: readonly TextModifier[]): TextModifier[] => {
+const withMarkdown = (own: readonly TextModifier[], without: ReadonlySet<string>): TextModifier[] => {
 	const build = (linkText: readonly TextModifier[] | null): TextModifier[] => {
 		const list: TextModifier[] = [...own];
+		const on = (rule: Rule): boolean => !without.has(rule);
 		const inner = (text: string): unknown[] => splitByModifiers(text, list);
 		list.push({ check: IMAGE, return: (match) => match });
-		list.push({
+		if (on('code')) list.push({
 			check: CODE_SPAN,
 			return: (match) => {
 				const twin = match.startsWith('``');
@@ -83,7 +90,7 @@ const withMarkdown = (own: readonly TextModifier[]): TextModifier[] => {
 				return h('code', { theme: 'markdown_inline' }, twin ? text.replace(/^ (.*) $/, '$1') : text);
 			},
 		});
-		if (linkText !== null) list.push({
+		if (linkText !== null && on('link')) list.push({
 			check: LINK,
 			return: (match) => {
 				const parts = /^\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)$/.exec(match)!;
@@ -96,7 +103,7 @@ const withMarkdown = (own: readonly TextModifier[]): TextModifier[] => {
 				return link(href, ...splitByModifiers(parts[1]!, linkText));
 			},
 		});
-		if (linkText !== null) list.push({
+		if (linkText !== null && on('autolink')) list.push({
 			check: AUTOLINK,
 			return: (match) => {
 				const address = match.slice(1, -1);
@@ -104,17 +111,21 @@ const withMarkdown = (own: readonly TextModifier[]): TextModifier[] => {
 				return isSafeHref(href) ? link(href, address) : match;
 			},
 		});
-		if (linkText !== null) list.push({ check: BARE_URL, return: (match) => link(match, match) });
-		list.push({ check: ESCAPE, return: (match) => match.slice(1) });
-		list.push({
+		if (linkText !== null && on('url')) list.push({ check: BARE_URL, return: (match) => link(match, match) });
+		if (on('escape')) list.push({ check: ESCAPE, return: (match) => match.slice(1) });
+		// With one of the two left out, `***both***` is the characters written, rather than the
+		// other rule taking two of the three marks and leaving a stray one.
+		if (on('bold') || on('italic')) list.push({
 			check: BOLD_ITALIC,
-			return: (match) => h('strong', { theme: 'markdown_bold' }, h('em', { theme: 'markdown_italic' }, ...inner(match.slice(3, -3)))),
+			return: (match) => (on('bold') && on('italic')
+				? h('strong', { theme: 'markdown_bold' }, h('em', { theme: 'markdown_italic' }, ...inner(match.slice(3, -3))))
+				: match),
 		});
-		list.push({
+		if (on('bold')) list.push({
 			check: BOLD,
 			return: (match) => h('strong', { theme: 'markdown_bold' }, ...inner(match.slice(2, -2))),
 		});
-		list.push({
+		if (on('italic')) list.push({
 			check: ITALIC,
 			return: (match) => h('em', { theme: 'markdown_italic' }, ...inner(match.slice(1, -1))),
 		});
@@ -137,8 +148,8 @@ const defaultCode = (text: string): unknown => h('code', {}, text);
  * A markdown string as themed blocks.
  *
  * Params:
- *   props: `source`, `modifiers`, `code`, `block`, `element`, `theme`, and anything else, which
- *          goes to the element
+ *   props: `source`, `modifiers`, `without`, `code`, `block`, `element`, `theme`, and anything
+ *          else, which goes to the element
  *
  * Returns: a `<div>` on the `markdown` entry holding one element per block. A heading is a
  * `Typography` `h1` to `h6` on `markdown_heading` with an `id` in GitHub's scheme; a paragraph
@@ -161,29 +172,34 @@ const defaultCode = (text: string): unknown => h('code', {}, text);
  * URL after a space, `*`, `_`, `~` or `(` are links on the same entry with the same check, a bare
  * URL without the punctuation that ends a sentence. A backslash before an ASCII punctuation mark
  * prints the mark. Each is a modifier in the render's `TextModifiers` shape, listed after
- * `modifiers`, so an application's own patterns run inside markdown (design 341). A fourth list
- * level, an image inside a sentence or whose source's scheme would run something, a footnote, an
- * HTML tag, a `www.` address and a bare email address are text, as written.
+ * `modifiers`, so an application's own patterns run inside markdown, and `without` leaves any of
+ * them out by name (design 341). A fourth list level, an image inside a sentence or whose source's
+ * scheme would run something, a footnote, an HTML tag, a `www.` address and a bare email address
+ * are text, as written.
  *
  * `block` is handed each block `parseBlocks` reads, in order, and what it returns is put in that
  * block's place with no element around it, under the same modifiers. `null` draws nothing there,
  * `undefined` keeps the block as drawn here, and `code` still draws a fenced block `block` left
  * alone (design 314).
  *
- * Throws: the assert for a `source` that is neither a string, a number nor a cell holding one.
+ * Throws: the assert for a `source` that is neither a string, a number nor a cell holding one,
+ * and for a `without` that is not a list of the seven rule names.
  *
  * Example:
  *   <Markdown source={readme} />
  *   <Markdown source={note} modifiers={[{ check: /@\w+/g, return: (who) => <Mention name={who} /> }]} />
+ *   <Markdown source={comment} without={['link']} />
  *   <Markdown source={doc} code={(text, language) => <Highlighted text={text} language={language} />} />
  *   <Markdown source={post} block={(held) => held.kind === 'code' && held.language === 'scene' ? <Scene text={held.text} /> : undefined} />
  */
 export const Markdown = (props: MarkdownProps): Mounter => (elem, _item, before, context) => {
-	const { source, modifiers, code, block: pageBlock, element, theme, ...rest } = props;
+	const { source, modifiers, without = [], code, block: pageBlock, element, theme, ...rest } = props;
+	assert(Array.isArray(without) && without.every((rule) => RULES.has(rule)),
+		`Markdown's without names rules from ${[...RULES].join(', ')}, and ${JSON.stringify(without)} is not a list of those; name the rules to leave out`);
 	const own = modifiers === undefined || modifiers === null
 		? TextModifiers.read(context)
 		: (isSource(modifiers) ? modifiers.get() : modifiers) as readonly TextModifier[];
-	const list = withMarkdown(own);
+	const list = withMarkdown(own, new Set(without));
 	const renderCode = code ?? defaultCode;
 
 	const listOf = (held: ListBlock, nested: boolean): unknown => h(held.ordered ? 'ol' : 'ul', {

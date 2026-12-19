@@ -1132,7 +1132,7 @@ import { Markdown } from '@aweftjs/ui';
 
 | component | what it is | its own props | example |
 |---|---|---|---|
-| `Markdown` | a `<div>` on `markdown` holding one element per block of a markdown string | `source`, `modifiers`, `code`, `block`, `element`, `theme` | `markdown` |
+| `Markdown` | a `<div>` on `markdown` holding one element per block of a markdown string | `source`, `modifiers`, `without`, `code`, `block`, `element`, `theme` | `markdown` |
 
 **What it renders** (designs 288, 296 and 341). A markdown string, or a cell holding one, as themed
 blocks whose text runs are `Typography`, for the subset a README and a post use:
@@ -1187,6 +1187,28 @@ so a code span holding an asterisk is a code span and a bold run holding a code 
 and emphasis of mixed length that opens inside another (`***a** b*`) is read outermost first
 rather than the way CommonMark reads it. An escape is a match like the others, so `\**a*` is
 `**a*` as text, where CommonMark reads a star and an italic `a`.
+
+**`without` leaves inline rules out**, so one renderer serves several kinds of text. It is a list
+of rule names: `code`, `link` (`[text](href)`), `autolink` (`<https://...>`), `url` (a bare URL),
+`escape`, `bold` and `italic`. What a rule left out would have read is the characters written,
+and `***both***` needs both `bold` and `italic`. With no `without` every rule runs. A name that is
+not one of the seven is an assert naming them. It is read when the component mounts.
+
+```tsx
+<Markdown source={article} />
+<Markdown source={comment} without={['link']} />                     // every address shown as itself
+<Markdown source={reply} without={['link', 'autolink', 'url']} />    // no links at all
+```
+
+With `link` left out, `[text](https://example.com)` is its characters, and the address inside the
+parentheses is then a bare URL after `(`, so it is still a link whose text is the address: a
+comment shows where every link goes. A block is not switched by name: the `block` hook below draws
+a heading or a figure a kind of text should not have, the way that kind wants it:
+
+```tsx
+<Markdown source={comment} without={['link']}
+	block={(held) => held.kind === 'figure' ? <Typography type="p1" label={held.src} /> : undefined} />
+```
 
 **What is text.** An image inside a sentence, an image line that shares its paragraph with
 another line (two figures have a blank line between them), a fourth list level (it joins the item
@@ -1253,7 +1275,8 @@ modes come from the one set and an application overrides an entry the way it ove
 `button`. Every heading, paragraph, cell and item text is on the `text` family too, so
 `text_h2` and `text_p1` reach them as they reach any `Typography`.
 
-**What it never decides.** How code is highlighted. Where a link goes, or whether it opens
+**What it never decides.** Which inline rules a kind of text gets: `without` is the
+application's list. How code is highlighted. Where a link goes, or whether it opens
 elsewhere. Where media comes from, whether an image loads lazily, what a video's poster or
 captions track is, or what a URL that is not a media file embeds: a `<video>` here is `controls`
 and a source, and a figure's source is written as it stands. What HTML means. The width of a

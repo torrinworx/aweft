@@ -796,18 +796,22 @@ try {
 	assert.equal(icons.big, '32px', 'and a size prop overrides it');
 	assert.equal(icons.named, 'svg', 'a bare name found its drawing in the set the page installed');
 
-	// Markdown in the browser: an autolink and a bare URL are links, and an escape prints its mark
-	// (design 341).
+	// Markdown in the browser: an autolink and a bare URL are links, an escape prints its mark, and
+	// a comment with the written link left out shows that link's address (design 341).
 	await show('Markdown');
 	const marked = await page.evaluate(() => {
 		const hrefs = (id: string): string[] => Array.from(document.querySelectorAll(`#${id} a`)).map((node) => node.getAttribute('href') ?? '');
 		return {
 			specimen: hrefs('markdown-light'),
 			text: document.querySelector('#markdown-light p')!.textContent,
+			without: hrefs('markdown-without-light'),
+			written: document.querySelector('#markdown-without-light p')!.textContent,
 		};
 	});
 	assert.deepEqual(marked.specimen, ['https://example.com', 'https://example.com/docs', 'https://example.com/start']);
 	assert.match(String(marked.text), / \*stars\* behind a backslash/, 'the backslashes are gone and the stars are text');
+	assert.deepEqual(marked.without, ['https://example.com/guide', 'https://example.com'], 'every address is a link, the full stop left out');
+	assert.match(String(marked.written), /^Read \[the guide\]\(https:\/\/example\.com\/guide\), or/, 'and the written link is its characters');
 
 	// The menu: a heading over four actions, the last of them in the danger colour (design 225).
 	await show('Menu');

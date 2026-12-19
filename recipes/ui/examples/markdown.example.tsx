@@ -1,5 +1,5 @@
 // Markdown: every block and every inline form the renderer knows, a figure and a nested list
-// among them, and a task list that writes its source back.
+// among them, a task list that writes its source back, and a kind of text with rules left out.
 //
 // The first specimen is a plain string, so its boxes are read only. The second is a cell, so a
 // tick rewrites the markdown it came from and the source shown under it follows. The picture is
@@ -64,6 +64,13 @@ export const Example: ExampleComponent = (props) => {
 			<p theme={['text', 'sm', 'muted']}>A task list on a cell: a tick writes the source</p>
 			<Markdown source={tasks} id={at('markdown-tasks')} />
 			<pre theme="markdown_code" id={at('markdown-tasks-source')}>{tasks}</pre>
+
+			<p theme={['text', 'sm', 'muted']}>A comment: a written link left out, so its address shows</p>
+			<Markdown
+				id={at('markdown-without')}
+				source={'Read [the guide](https://example.com/guide), or start at https://example.com.'}
+				without={['link']}
+			/>
 
 			<p theme={['text', 'sm', 'muted']}>A code hook of the page's own</p>
 			<Markdown
