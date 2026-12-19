@@ -1,10 +1,11 @@
 // A markdown string as themed blocks, the inline syntax as modifiers (design 288), a figure and a
-// nested list among the blocks (design 296).
+// nested list among the blocks (design 296), autolinks, bare URLs and escapes among the inline
+// forms (design 341).
 //
 // The blocks are `markdown-blocks.ts`; this file turns each one into elements and runs the text
 // through `Typography`, under a `TextModifiers` list that is the application's own modifiers
-// followed by the five markdown ones. What a modifier returns is rendered with no modifiers
-// below it (design 181), so the three that hold text run the list again over their own text.
+// followed by the markdown ones. What a modifier returns is rendered with no modifiers below it
+// (design 181), so the ones that hold text run the list again over their own text.
 
 import { type Mounter, mount } from '@aweftjs/dom';
 import { mutable } from '@aweftjs/core';
@@ -38,55 +39,88 @@ export interface MarkdownProps {
 
 // The double form exists to hold a backtick, so one may sit inside it; the single form holds none.
 const CODE_SPAN = /``(?:[^`\n]|`(?!`))+?``|`[^`\n]+`/g;
-// A URL may hold one level of parentheses, as a wiki link does.
-const LINK = /(?<!!)\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g;
+// A URL may hold one level of parentheses, as a wiki link does. An image is `!`, unless that `!`
+// was escaped.
+const LINK = /(?<!(?<!\\)!)\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g;
+// An image inside a sentence, which stays the characters written (design 341). It is matched only
+// so that nothing inside it is read: its address after `(` would otherwise be a bare URL.
+const IMAGE = /!\[[^\]\n]*\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)/g;
+// CommonMark's two forms: a scheme and no space or bracket, or an email address.
+const AUTOLINK = /<[a-z][a-z0-9+.-]{1,31}:[^\s\u0000-\u001f<>]*>|<[\w.!#$%&'*+/=?^`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*>/gi;
+// The GitHub Flavored Markdown specification's extended autolink: after a space, `*`, `_`, `~`,
+// `(` or nothing, and ending on a character a sentence does not end on. A trailing mark, a `)`
+// with no `(` in the URL, and an entity at the end are the sentence's, so the URL is runs of marks
+// each followed by more URL. An open `(` ends it, as the second implementation reads it.
+const SOLID = String.raw`[^\s<?!.,:;*_'"~()&]|\([^\s<()]*\)|&(?![a-z0-9]+;)`;
+const SOFT = String.raw`[?!.,:;*_'"~)]|&[a-z0-9]+;`;
+const BARE_URL = new RegExp(String.raw`(?<![^\s*_~(])https?:\/\/(?=[a-z0-9])(?:(?:${SOFT})*(?:${SOLID}))+`, 'gi');
+// CommonMark's ASCII punctuation.
+const ESCAPE = /\\[!-/:-@[-`{-~]/g;
 const BOLD_ITALIC = /(?<!\\)\*\*\*(?!\s)[^*\n]+?(?<![\s\\])\*\*\*|(?<![\w\\])___(?!\s)[^_\n]+?(?<![\s\\])___(?!\w)/g;
 const BOLD = /(?<!\\)\*\*(?!\s)[^\n]+?(?<![\s\\])\*\*|(?<![\w\\])__(?!\s)[^\n]+?(?<![\s\\])__(?!\w)/g;
 const ITALIC = /(?<![\w*\\])\*(?!\s)[^*\n]+?(?<![\s\\])\*(?![\w*])|(?<![\w_\\])_(?!\s)[^_\n]+?(?<![\s\\])_(?![\w_])/g;
 
+const link = (href: string, ...children: unknown[]): unknown => h('a', { theme: 'markdown_link', href }, ...children);
+
 /**
- * The five markdown modifiers, over a list that already holds the application's own.
+ * The markdown modifiers, over a list that already holds the application's own.
  *
- * Each one that holds text runs `list` again over it, which is the whole list including itself:
+ * Each one that holds text runs a list again over it, which is the whole list including itself:
  * the outer match has consumed its own delimiters, so the inner text cannot match it again at
- * the same place.
+ * the same place. A link's text runs a second list with no rule that makes a link, because an
+ * `<a>` inside an `<a>` is not markup a browser keeps.
  */
 const withMarkdown = (own: readonly TextModifier[]): TextModifier[] => {
-	const list: TextModifier[] = [...own];
-	const inner = (text: string): unknown[] => splitByModifiers(text, list);
-	list.push(
-		{
+	const build = (linkText: readonly TextModifier[] | null): TextModifier[] => {
+		const list: TextModifier[] = [...own];
+		const inner = (text: string): unknown[] => splitByModifiers(text, list);
+		list.push({ check: IMAGE, return: (match) => match });
+		list.push({
 			check: CODE_SPAN,
 			return: (match) => {
 				const twin = match.startsWith('``');
 				const text = twin ? match.slice(2, -2) : match.slice(1, -1);
 				return h('code', { theme: 'markdown_inline' }, twin ? text.replace(/^ (.*) $/, '$1') : text);
 			},
-		},
-		{
+		});
+		if (linkText !== null) list.push({
 			check: LINK,
 			return: (match) => {
 				const parts = /^\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)$/.exec(match)!;
+				// An escape in the destination is undone first, so the check reads the address the
+				// page will follow.
+				const href = parts[2]!.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 				// Where it says, unless where it says is a scheme that runs something: then the
 				// characters written, because a markdown string is not trusted to run script on a click.
-				if (!isSafeHref(parts[2]!)) return match;
-				return h('a', { theme: 'markdown_link', href: parts[2]! }, ...inner(parts[1]!));
+				if (!isSafeHref(href)) return match;
+				return link(href, ...splitByModifiers(parts[1]!, linkText));
 			},
-		},
-		{
+		});
+		if (linkText !== null) list.push({
+			check: AUTOLINK,
+			return: (match) => {
+				const address = match.slice(1, -1);
+				const href = /^[a-z][a-z0-9+.-]{1,31}:/i.test(address) ? address : `mailto:${address}`;
+				return isSafeHref(href) ? link(href, address) : match;
+			},
+		});
+		if (linkText !== null) list.push({ check: BARE_URL, return: (match) => link(match, match) });
+		list.push({ check: ESCAPE, return: (match) => match.slice(1) });
+		list.push({
 			check: BOLD_ITALIC,
 			return: (match) => h('strong', { theme: 'markdown_bold' }, h('em', { theme: 'markdown_italic' }, ...inner(match.slice(3, -3)))),
-		},
-		{
+		});
+		list.push({
 			check: BOLD,
 			return: (match) => h('strong', { theme: 'markdown_bold' }, ...inner(match.slice(2, -2))),
-		},
-		{
+		});
+		list.push({
 			check: ITALIC,
 			return: (match) => h('em', { theme: 'markdown_italic' }, ...inner(match.slice(1, -1))),
-		},
-	);
-	return list;
+		});
+		return list;
+	};
+	return build(build(null));
 };
 
 const alignSegment = (align: Align): string | null => (align === 'center' || align === 'right' ? align : null);
@@ -123,10 +157,13 @@ const defaultCode = (text: string): unknown => h('code', {}, text);
  * Inline, a code span is `<code>` on `markdown_inline`, bold `<strong>` on `markdown_bold`,
  * italic `<em>` on `markdown_italic`, a link `<a>` on `markdown_link` with the `href` as
  * written, unless its scheme is not `http`, `https`, `mailto` or `tel`, in which case the link
- * is text. Each is a modifier in the render's `TextModifiers` shape, listed after `modifiers`,
- * so an application's own patterns run inside markdown. A fourth list level, an image inside a
- * sentence or whose source's scheme would run something, a footnote, an HTML tag, an autolink and
- * an escape are text, as written.
+ * is text. An autolink, `<https://...>` or `<someone@example.com>`, and a bare `http` or `https`
+ * URL after a space, `*`, `_`, `~` or `(` are links on the same entry with the same check, a bare
+ * URL without the punctuation that ends a sentence. A backslash before an ASCII punctuation mark
+ * prints the mark. Each is a modifier in the render's `TextModifiers` shape, listed after
+ * `modifiers`, so an application's own patterns run inside markdown (design 341). A fourth list
+ * level, an image inside a sentence or whose source's scheme would run something, a footnote, an
+ * HTML tag, a `www.` address and a bare email address are text, as written.
  *
  * `block` is handed each block `parseBlocks` reads, in order, and what it returns is put in that
  * block's place with no element around it, under the same modifiers. `null` draws nothing there,

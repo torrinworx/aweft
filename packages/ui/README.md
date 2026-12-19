@@ -1134,7 +1134,7 @@ import { Markdown } from '@aweftjs/ui';
 |---|---|---|---|
 | `Markdown` | a `<div>` on `markdown` holding one element per block of a markdown string | `source`, `modifiers`, `code`, `block`, `element`, `theme` | `markdown` |
 
-**What it renders** (designs 288 and 296). A markdown string, or a cell holding one, as themed
+**What it renders** (designs 288, 296 and 341). A markdown string, or a cell holding one, as themed
 blocks whose text runs are `Typography`, for the subset a README and a post use:
 
 | written | rendered as |
@@ -1156,9 +1156,26 @@ Inline, a code span (one or two backticks, the double form holding a backtick) i
 `<a>` on `markdown_link` with the `href` as written, unless its scheme is not `http`, `https`,
 `mailto` or `tel`, in which case the link is text. The scheme is read as the browser's URL parser
 reads it: control characters and spaces at either end and tabs and newlines inside are dropped
-first, so `\u0001javascript:` is `javascript:` and text. Each is a modifier in `TextModifiers`' shape,
-listed after `modifiers`, so an application's own patterns run inside markdown with nothing
-wired, inside a bold run included:
+first, so `\u0001javascript:` is `javascript:` and text.
+
+An autolink, `<https://example.com>`, is a link on `markdown_link` whose text is the address, and
+`<someone@example.com>` is one to `mailto:someone@example.com`; the same check applies, so
+`<javascript:alert(1)>` is text. A bare `http://` or `https://` URL is a link too, read as the GitHub
+Flavored Markdown specification reads one: it starts at the beginning of a text or after a space, `*`, `_`, `~` or `(`, so a URL
+glued to a word or a quote (`href="https://...`) is text; and a trailing `?`, `!`, `.`, `,`,
+`:`, `;`, `*`, `_`, `'`, `"` or `~`, a `)` with no `(` in the URL, and an entity such as `&amp;`
+at its end are left out of it, so `see https://example.com.` links the address without the full
+stop and `(https://example.com/a_(b))` keeps the inner parentheses. A `(` with no `)` after it, or
+a second level of parentheses, ends the URL where it opens, which is where the specification
+would keep going. The address of an image inside a sentence is not a bare URL: the image stays
+the characters written. A backslash before an ASCII
+punctuation mark prints the mark and stops it acting as markup: `\*not italic\*` is two stars
+and the words, and `\\` is one backslash. Inside a code span and an autolink a backslash is
+itself; in a link's destination it is undone before the check, so `[a](javascript\:x)` is text. A
+link's text holds no link: `[https://example.com](https://example.com)` is one `<a>`.
+
+Each is a modifier in `TextModifiers`' shape, listed after `modifiers`, so an application's own
+patterns run inside markdown with nothing wired, inside a bold run included:
 
 ```tsx
 <Markdown source={note} modifiers={[{ check: /@\w+/g, return: (who) => <Mention name={who} /> }]} />
@@ -1168,13 +1185,14 @@ With no `modifiers` prop the list is the render's `TextModifiers`; a cell is rea
 component mounts, as `TextModifiers` reads one. An overlap goes to the match that started first,
 so a code span holding an asterisk is a code span and a bold run holding a code span is both,
 and emphasis of mixed length that opens inside another (`***a** b*`) is read outermost first
-rather than the way CommonMark reads it.
+rather than the way CommonMark reads it. An escape is a match like the others, so `\**a*` is
+`**a*` as text, where CommonMark reads a star and an italic `a`.
 
 **What is text.** An image inside a sentence, an image line that shares its paragraph with
 another line (two figures have a blank line between them), a fourth list level (it joins the item
-above it, as written), a footnote, an HTML tag, an autolink, a reference link, a setext heading,
-an indented code block and a backslash escape each stay in the paragraph as the characters
-written. HTML is never markup: a paragraph is a text node and nothing here sets `innerHTML`, so
+above it, as written), a footnote, an HTML tag, a reference link, a setext heading, an indented
+code block, a backslash at the end of a line, a `www.` address and a bare email address each stay
+in the paragraph as the characters written. HTML is never markup: a paragraph is a text node and nothing here sets `innerHTML`, so
 an untrusted string renders as text.
 
 **`slugger`** is the function behind a heading's `id`, exported so a page builds a table of

@@ -187,22 +187,26 @@ const rendered_kinds = (element: LightElement): string[] => {
 	for (let n = (element as unknown as NodeLike).firstChild; n !== null; n = n.nextSibling) {
 		if (n.nodeType === 8) continue;
 		const tag = n.nodeType === 1 ? (n as unknown as LightElement).localName : 'text';
-		kinds.push(tag === 'a' ? 'link' : INLINE.has(tag) ? tag : 'text');
+		kinds.push(tag === 'a' ? `link ${String((n as unknown as LightElement).getAttribute('href'))}` : INLINE.has(tag) ? tag : 'text');
 	}
 	return fold_kinds(kinds);
 };
 
 /**
  * The second implementation's inline kinds. Where the design says text, its token is read as
- * text: an image, raw HTML, an escape, a line break, a strikethrough, and a link it found on its
- * own (an autolink or a bare URL, whose raw text does not start with `[`).
+ * text: an image, raw HTML, a line break, a strikethrough, and a `www.` address or an email
+ * address it found on its own (design 341). An escape is text on both sides. A link is its kind
+ * and where it goes, so a bare URL's edges are compared too.
  */
 const oracle_kinds = (tokens: readonly Token[] | undefined): string[] => fold_kinds((tokens ?? []).map((token) => {
 	switch (token.type) {
 		case 'codespan': return 'code';
 		case 'strong': return 'strong';
 		case 'em': return 'em';
-		case 'link': return (token as Tokens.Link).raw.startsWith('[') ? 'link' : 'text';
+		case 'link': {
+			const link = token as Tokens.Link;
+			return /^(?:\[|<|https?:\/\/)/i.test(link.raw) ? `link ${link.href}` : 'text';
+		}
 		default: return 'text';
 	}
 }));
@@ -210,9 +214,13 @@ const oracle_kinds = (tokens: readonly Token[] | undefined): string[] => fold_ki
 test('every paragraph, heading and item of the corpus renders the inline forms the second implementation reads', () => {
 	const problems: string[] = [];
 	let compared = 0;
+	let found = 0;
 	for (const path of corpus()) {
 		const text = readFileSync(path, 'utf8');
 		const expected: { kind: string; kinds: string[]; raw: string }[] = [];
+		marked.walkTokens(marked.lexer(text), (token) => {
+			if (token.type === 'link' && /^(?:<|https?:)/.test(token.raw)) found += 1;
+		});
 		for (const token of marked.lexer(text)) {
 			if (token.type === 'heading' || token.type === 'paragraph') expected.push({ kind: token.type, kinds: oracle_kinds((token as Tokens.Paragraph).tokens), raw: token.raw });
 			if (token.type === 'list') {
@@ -236,6 +244,8 @@ test('every paragraph, heading and item of the corpus renders the inline forms t
 		}
 	}
 	assert.ok(compared > 1500, `${String(compared)} blocks compared`);
+	// A link the second implementation found on its own (design 341) is among what was compared.
+	assert.ok(found >= 1, `${String(found)} autolinks and bare URLs compared`);
 	assert.deepEqual(problems, [], `${String(problems.length)} of ${String(compared)} differ:\n${problems.slice(0, 12).join('\n')}`);
 });
 
@@ -559,13 +569,90 @@ test('a source that is not text is refused, and the message says what it was', (
 	numbered.stop();
 });
 
-test('what the design leaves as text is text: an image inside a sentence, a footnote, an HTML tag, an autolink, an escape, an underscore in a word', () => {
-	const source = 'See ![alt](a.png) and [^1] and <b>tag</b> and <https://example.com> and \\*not italic\\* and snake_case_name.';
+test('what the design leaves as text is text: an image inside a sentence, a footnote, an HTML tag, a www address, an email address, a URL glued to a word, an underscore in a word', () => {
+	const source = 'See ![alt](a.png) and [^1] and <b>tag</b> and www.example.com and someone@example.com and href="https://example.com" and snake_case_name.';
 	const own = page(h(Markdown, { source }));
 	const paragraph = elements(own.root.firstChild).find((element) => element.localName === 'p')!;
 	assert.deepEqual(tags((paragraph as unknown as NodeLike).firstChild), [], 'no element was made for any of them');
 	assert.equal(paragraph.textContent, source);
 	own.stop();
+	// An image's address is not a bare URL after its `(`, and a backslash in front of the backslash
+	// before it leaves it an image.
+	const image = 'A pin ![pin](https://example.com/pin.png) here and \\\\![b](https://example.com/b.png) there';
+	assert.deepEqual(drawn(image), { text: image.replace('\\\\', '\\'), links: [] });
+});
+
+// --- autolinks, bare URLs and escapes (design 341) -----------------------------------------------
+
+interface Read { readonly text: string; readonly links: readonly (readonly [string, string])[] }
+
+/** What a reader sees of one paragraph: its text, and each link's address and text. */
+const drawn = (source: string, props: Record<string, unknown> = {}): Read => {
+	const own = page(h(Markdown, { source, ...props }));
+	const paragraph = elements(own.root.firstChild).find((element) => element.localName === 'p')!;
+	const links = elements((paragraph as unknown as NodeLike).firstChild)
+		.filter((element) => element.localName === 'a')
+		.map((element) => [String(element.getAttribute('href')), String(element.textContent)] as const);
+	const read = { text: String(paragraph.textContent), links };
+	own.stop();
+	return read;
+};
+
+/** The same, as the second implementation reads it. */
+const expected = (source: string): Read => {
+	const links: (readonly [string, string])[] = [];
+	const text = (tokens: readonly Token[] | undefined): string => (tokens ?? []).map((token) => {
+		if (token.type === 'link') {
+			const link = token as Tokens.Link;
+			const words = text(link.tokens);
+			links.push([link.href, words]);
+			return words;
+		}
+		if (token.type === 'escape' || token.type === 'codespan') return (token as Tokens.Escape).text;
+		return 'tokens' in token && token.tokens !== undefined ? text(token.tokens) : token.raw;
+	}).join('');
+	const paragraph = marked.lexer(source)[0] as Tokens.Paragraph;
+	return { text: text(paragraph.tokens), links };
+};
+
+test('an autolink, a bare URL and an escape read as the second implementation reads them', () => {
+	const cases = [
+		'See <https://example.com/a?b=1> and <someone@example.com>, and <mailto:a@b.c>.',
+		'Go to https://example.com. Or (https://example.com/a_(b)), or https://example.com/x), then.',
+		'https://example.com/?a=1&b=2, https://example.com/a?b=c! and https://example.com/a; and https://example.com/a: there',
+		'A URL that stops at an open parenthesis: https://example.com/x(y and one that keeps a close inside: https://example.com/x)y',
+		'*https://example.com/em* and **https://example.com/strong** and _https://example.com/under_',
+		'A URL in code is code: `https://example.com` and `<https://example.com>`.',
+		'\\*not italic\\* and \\[not a link\\](/x) and \\\\ and \\a and \\`not code\\` and `a\\*b`',
+		'\\~ \\{ \\| \\} \\! \\" \\# \\$ \\% \\& \\\' \\( \\) \\+ \\, \\. \\/ \\: \\; \\= \\? \\@ \\^ and a backslash in an autolink: <https://example.com/a\\_b>',
+		'\\# not a heading, \\- not an item, 1\\. not a number',
+		'**bold \\*with a star\\*** and \\_under\\_ and \\<b\\>',
+		'[https://example.com](https://example.com/one) and [a **https://example.com/b**](https://example.com/c)',
+		'[escaped](https://example.com/a\\_b) and \\![not an image](https://example.com/c.png)',
+	];
+	for (const source of cases) assert.deepEqual(drawn(source), expected(source), source);
+});
+
+test('a bare URL starts after a space, a bracket or an emphasis mark, as GitHub reads it, and a www or email address is text', () => {
+	// The GitHub Flavored Markdown specification, extended autolinks: a URL is recognised at the
+	// start of a line, after whitespace, or after `*`, `_`, `~` or `(`. The second
+	// implementation links after any character, so these are asserted from the specification.
+	assert.deepEqual(drawn('"https://example.com" and href="https://example.com" and see:https://example.com and xhttps://example.com'),
+		{ text: '"https://example.com" and href="https://example.com" and see:https://example.com and xhttps://example.com', links: [] });
+	assert.deepEqual(drawn('~https://example.com/a and (https://example.com/b'),
+		{ text: '~https://example.com/a and (https://example.com/b', links: [['https://example.com/a', 'https://example.com/a'], ['https://example.com/b', 'https://example.com/b']] });
+	assert.deepEqual(drawn('https:// alone, https://.com and https://-a'), { text: 'https:// alone, https://.com and https://-a', links: [] },
+		'a scheme followed by no letter or digit is not a URL');
+	assert.deepEqual(drawn('https://example.com/a&amp; and https://example.com/b&amp;c'),
+		{ text: 'https://example.com/a&amp; and https://example.com/b&amp;c', links: [['https://example.com/a', 'https://example.com/a'], ['https://example.com/b&amp;c', 'https://example.com/b&amp;c']] },
+		'an entity at the end is the sentence\'s, and one inside is the URL\'s');
+	assert.deepEqual(drawn('www.example.com and someone@example.com'), { text: 'www.example.com and someone@example.com', links: [] });
+});
+
+test('an autolink or an escaped destination whose scheme would run something is text', () => {
+	const source = '<javascript:alert(1)> and <ftp://example.com> and <data:text/html,x> and [run](javascript\\:alert(1)) and [run](\u0001javascript\\:alert(1))';
+	assert.deepEqual(drawn(source), { text: source, links: [] });
+	assert.deepEqual(drawn('<tel:+15195550100>'), { text: 'tel:+15195550100', links: [['tel:+15195550100', 'tel:+15195550100']] });
 });
 
 test('a figure is the elements the design names, with and without a caption and a size, and a video by its extension', () => {
