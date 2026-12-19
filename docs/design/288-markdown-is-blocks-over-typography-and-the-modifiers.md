@@ -4,6 +4,10 @@ Amended by design 296: a paragraph that is one image line is a `figure` block, a
 a child list three levels deep, and `slugger` is exported. The nested list and the image on a
 line of its own leave the text paragraph below.
 
+Superseded in part by design 341: an autolink and a bare URL are links, a backslash escape prints
+the mark it guards, and `without` leaves inline rules out. The autolink and the escape leave the
+text paragraph below.
+
 ## Decision
 
 `@aweftjs/ui` exports `Markdown`: `<Markdown source modifiers code />` renders a markdown
