@@ -35,7 +35,8 @@ const build = (
 	assert(tag !== null && tag !== undefined, 'a tag name cannot be null or undefined; pass an element name, a node, a component or a mark');
 	const given = props ?? {};
 	const prop = given['children'] as unknown[] | null | undefined;
-	assert(children.length === 0 || prop === undefined || prop === null || (Array.isArray(prop) && prop.length === 0),
+	assert(prop === undefined || prop === null || Array.isArray(prop), 'children must be null or an array; wrap a single child in an array');
+	assert(children.length === 0 || prop === undefined || prop === null || prop.length === 0,
 		'an element with a body cannot also take children as a property; drop one of the two');
 	// The children go on as the `children` prop, which `dom` reads as it reads the rest arguments:
 	// a spread puts each child on the stack, and a long list overruns it (design 344).

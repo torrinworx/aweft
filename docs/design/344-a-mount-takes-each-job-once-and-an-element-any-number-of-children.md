@@ -19,8 +19,9 @@ looks as before, past the siblings that hold nothing.
 
 **No list a page or a text decides the length of is spread into a call** where these renders
 threw. `ui`'s `h` hands its children on to `dom`'s `h` as the `children` prop, which `dom` reads as
-it reads the rest arguments. Folding the claims of a themed child, and collecting a bound child's
-signals, append in a loop. `Markdown` and `Typography` hand a block's children, a paragraph's runs
+it reads the rest arguments. Folding the claims of a themed child, collecting a bound child's
+signals in `h` and in a template's hole, and gathering a slot's children for `categories` and
+`Switch`'s default, append in a loop. `Markdown` and `Typography` hand a block's children, a paragraph's runs
 and a table's rows to `h` as `children`.
 
 **`ui`'s `h` reads the `children` prop as it reads the rest arguments**, as `dom`'s does: a themed
@@ -62,7 +63,12 @@ call, and past about 120,000 the engine throws before `h` runs. The `children` p
 any length; the READMEs of `dom` and `ui` say so.
 
 A page that gave `ui`'s `h` themed children as the prop now renders one bracket around them, not one
-each. A server render and the hydration that reads it come from the same version, so the two agree.
+each, and a plain element given them that way is a mounter, where it was the node: code that used it
+as a node, which neither this repository nor the application built on it does, has to mount it. A
+server render and the hydration that reads it come from the same version, so the two agree. A
+`children` prop that is not a list is the assert `dom` gives, now given by `ui`'s `h` first; with
+asserts stripped it throws where it rendered nothing. A mark given children both ways is that
+assert too, where the rest arguments won.
 
 A sibling whose handle went because its element is being taken down ends a look, as one not yet
 mounted does, where before the look went on past it. Nothing mounts into an element while it is
@@ -81,7 +87,9 @@ holds.
 `packages/dom/tests/mount.test.ts`: 200,000 components mount under a bound the queue read with
 `shift()` takes five times over; a job runs once when a later change drains the same mount; a `<p>`
 of 200,000 cells mounts under a bound, and inside a `<div>` mounts at all; a cell that empties and
-fills comes back between its siblings. `packages/dom/tests/component.test.ts`: jobs queued during a
+fills comes back between its siblings. `packages/dom/tests/template.test.ts`: a hole takes a child
+of 200,000 cells. `packages/ui/tests/mark.test.ts`: a slot and `Switch`'s default each take 200,000
+children. `packages/dom/tests/component.test.ts`: jobs queued during a
 drain run after the ones before them. `packages/ui/tests/h.test.ts`: the prop and the rest arguments
 render the same HTML, and 100,000 themed children as arguments and 200,000 as the prop render.
 `packages/ui/tests/markdown.test.ts`: each paragraph shape that threw renders at 200,000 characters,

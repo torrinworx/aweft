@@ -325,6 +325,7 @@ test('the children prop and the rest arguments are one: themed children fold int
 	assert.equal(await render(h('ul', { theme: 'box' }, ...items(2)), { context: context() }), written);
 	assert.equal(await render(h('ul', { theme: 'box', children: items(2) }), { context: context() }), written);
 	assert.throws(() => h('ul', { children: items(1) }, 'x'), /cannot also take children as a property/);
+	assert.throws(() => h('ul', { theme: 'box', children: mutable([]) as never }), /children must be null or an array/);
 });
 
 // `h` spread its children into `dom`'s `h`, so a caller's own spread of 100,000 was on the stack
