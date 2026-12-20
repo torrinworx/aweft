@@ -157,3 +157,31 @@ test('a mounter receives the target, its anchor and the context, and its result 
 test('a target with no document and no page is refused', () => {
 	assert.throws(() => mount({ insertBefore: () => null, removeChild: () => null, replaceChild: () => null }, 'x'), /document/);
 });
+
+// --- a long queue and a wide element (design 344) ---------------------------------------------------
+
+test('a job runs once: a later drain on the same mount runs only what was queued after the last', () => {
+	const doc = createDocument();
+	const runs = { a: 0, b: 0 };
+	const A = () => { runs.a += 1; return 'a'; };
+	const B = () => { runs.b += 1; return 'b'; };
+	const shown = mutable<unknown>(h(B));
+	mount(doc.body, h('div', {}, h(A), shown));
+	shown.set(h(B));
+	assert.deepEqual(runs, { a: 1, b: 2 });
+	assert.equal(toHtml(doc.body), '<body><div>ab</div></body>');
+});
+
+// Taking each job with `shift()` moved the whole queue every time: 200,000 bodies took 11.8 s and
+// grew about four times when the count doubled. Read with an index they take about 0.2 s, so the
+// bound is wide for a busy machine and still far under the old cost.
+test('a mount of 200,000 components runs every body in a moment', () => {
+	const doc = createDocument();
+	let ran = 0;
+	const Item = () => { ran += 1; return null; };
+	const start = performance.now();
+	mount(doc.body, h('div', { children: Array.from({ length: 200_000 }, () => h(Item, {})) }));
+	const took = performance.now() - start;
+	assert.equal(ran, 200_000);
+	assert.ok(took < 2_000, `200,000 bodies took ${took.toFixed(0)} ms`);
+});
