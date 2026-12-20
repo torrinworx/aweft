@@ -104,3 +104,15 @@ test('a slot named twice is refused', () => {
 		/names the slot body twice/,
 	);
 });
+
+// A slot's children were spread into the call that collects them, which threw past about 120,000
+// (design 344).
+test('a slot and a default each take 200,000 children, more than a call takes as arguments', () => {
+	const many = Array.from({ length: 200_000 }, () => 'x');
+	const [body] = categories([h(mark.body, { children: many })], ['body']);
+	assert.equal(body!.items.length, 200_000);
+	const document = createDocument();
+	const stop = mount(document.body, h(Switch as never, { value: 'none' }, h(mark.default, { children: many })));
+	assert.equal(document.body.textContent!.length, 200_000);
+	stop();
+});

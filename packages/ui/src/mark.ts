@@ -147,7 +147,8 @@ export const categories = (
 				`this component knows the slots ${names.join(', ')} and was given ${child.name}; rename the mark or drop it`);
 			if (bucket === undefined) continue;
 			const { children: inner, ...rest } = child.props;
-			bucket.items.push(...inner);
+			// A loop, because a spread puts each child on the stack and a slot can hold any number.
+			for (const item of inner) bucket.items.push(item);
 			Object.assign(bucket.props, rest);
 			continue;
 		}

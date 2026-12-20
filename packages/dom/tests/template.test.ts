@@ -250,3 +250,11 @@ test('a hoisted <svg> is an HTML element too, and says so as h does', () => {
 		console.warn = real;
 	}
 });
+
+// A bound child's signals were spread into the call that collects them, which threw past about
+// 120,000 (design 344).
+test('a hole takes a child holding 200,000 cells, more than a call takes as arguments', () => {
+	const box = template(['div', null], [['child', [], -1]]);
+	const markup = markupOf(box([h('p', { children: Array.from({ length: 200_000 }, () => mutable('a')) })]));
+	assert.equal(markup, `<body><div><p>${'a'.repeat(200_000)}</p></div></body>`);
+});
