@@ -50,7 +50,7 @@ export interface FigureBlock {
 	readonly width: number | null;
 	readonly height: number | null;
 }
-/** A pipe table: the header's first 20 cells, each column's alignment, and the rows, each cut to the header's width and padded to it while the text's 10,000 filled cells last. */
+/** A pipe table: the header's first 20 cells, each column's alignment, and the rows, each cut to the header's width and padded to it when the padding fits in what the text may fill: as many cells as it has characters, 10,000 at most. */
 export interface TableBlock {
 	readonly kind: 'table';
 	readonly header: readonly string[];
@@ -158,7 +158,7 @@ export const slugger = (): ((text: string) => string) => {
 
 /** The most columns a table holds; a cell past the last is dropped. */
 const COLUMNS = 20;
-/** The most empty cells a text's short rows are filled out with; a row past it draws what it has. */
+/** The most empty cells a text's short rows are filled out with, and never more than the text has characters. */
 const FILLS = 10_000;
 
 /** A table row's cells: split at each pipe not escaped, the outer pipes dropped, `\|` unescaped. */
@@ -261,6 +261,7 @@ export const parseBlocks = (source: string): Block[] => {
 	const id = slugger();
 	let at = 0;
 	let filled = 0;
+	const fills = Math.min(FILLS, source.length);
 
 	while (at < lines.length) {
 		const line = lines[at]!;
@@ -321,7 +322,8 @@ export const parseBlocks = (source: string): Block[] => {
 		if (line.includes('|') && at + 1 < lines.length && DELIMITER.test(lines[at + 1]!) && lines[at + 1]!.includes('-')) {
 			// A short row is filled out to the header's width, and a wide header over short rows would
 			// then draw cells with the square of the text: so a table holds 20 columns, and a text
-			// fills 10,000 cells at most (design 343).
+			// fills no more cells than it has characters, 10,000 at most (design 343). A row whose
+			// filling does not fit draws the cells it has.
 			const header = cells(line).slice(0, COLUMNS);
 			const align = cells(lines[at + 1]!).slice(0, COLUMNS).map(alignOf);
 			const rows: string[][] = [];
@@ -329,7 +331,7 @@ export const parseBlocks = (source: string): Block[] => {
 			while (at < lines.length && lines[at]!.includes('|') && lines[at]!.trim() !== '') {
 				const row = cells(lines[at]!);
 				const short = Math.max(0, header.length - row.length);
-				if (short > FILLS - filled) rows.push(row.slice(0, header.length));
+				if (short > fills - filled) rows.push(row.slice(0, header.length));
 				else {
 					filled += short;
 					rows.push(header.map((_, column) => row[column] ?? ''));

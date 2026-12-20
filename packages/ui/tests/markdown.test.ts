@@ -968,11 +968,11 @@ test('a table holds its first 20 columns: a cell past the 20th in the header, th
 	}], 'a table of 20 is whole');
 });
 
-test('a short row is filled out to the header\'s width until the text has filled 10,000 cells, then draws what it has', () => {
+test('a short row is filled out to the header\'s width while 10,000 filled cells last, and past that draws what it has', () => {
 	// 500 rows of one cell under 20 columns fill 9,500; the next table fills 26 more rows of 19,
 	// 9,994, and a row short by 19 no longer fits in what is left, 6. A row short by 6 still does,
-	// and one short by 1 after it does not.
-	const first = table(named('a', 20), Array.from({ length: 500 }, () => ['x']));
+	// and one short by 1 after it does not. The cells are long, so the text is longer than 10,000.
+	const first = table(named('a', 20), Array.from({ length: 500 }, () => ['x'.repeat(20)]));
 	const second = table(named('b', 20), [...Array.from({ length: 28 }, () => ['y']), named('z', 14), named('w', 19)]);
 	const [one, , two] = parseBlocks(`${first}\n\npara\n\n${second}`) as [TableBlock, Block, TableBlock];
 	const full = (cell: string): string[] => [cell, ...Array<string>(19).fill('')];
@@ -984,6 +984,15 @@ test('a short row is filled out to the header\'s width until the text has filled
 	assert.deepEqual(parseBlocks(table(named('h', 8), [['1', '2', '3']]))[0], {
 		kind: 'table', header: named('h', 8), align: Array<null>(8).fill(null), rows: [['1', '2', '3', '', '', '', '', '']],
 	}, 'a text with fills left draws a short row out to the header');
+});
+
+// A text of 1,136 characters filled 10,000 cells, so a page of many short comments drew ten cells
+// for each character on it.
+test('a text fills no more cells than it has characters', () => {
+	const source = `${row(named('h', 20))}\n${row(named('h', 20).map(() => '-'))}\n${'|\n'.repeat(500)}`;
+	const [held] = parseBlocks(source) as [TableBlock];
+	const filledRows = Math.floor(source.length / 19);
+	assert.deepEqual(held.rows.map((cells) => cells.length), [...Array<number>(filledRows).fill(20), ...Array<number>(500 - filledRows).fill(1)]);
 });
 
 // A header of 100 columns over rows of `|` drew 100 cells for every two characters: 1,602

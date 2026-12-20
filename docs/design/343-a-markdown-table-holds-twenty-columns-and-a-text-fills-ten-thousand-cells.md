@@ -1,8 +1,9 @@
 # 343: A markdown table holds twenty columns, and a text fills 10,000 cells
 
 Amends design 288 (what a table is) and design 342 (what a text costs). Every table of twenty
-columns or fewer, in a text whose short rows leave fewer than 10,000 cells out, reads and renders as
-it did.
+columns or fewer, in a text that fills fewer cells than it has characters and fewer than 10,000,
+renders as it did, and `parseBlocks` answers it as it did, except that a delimiter row of more than
+20 cells gives 20 alignments.
 
 ## Decision
 
@@ -10,10 +11,11 @@ it did.
 cell past the 20th in the header, the delimiter row or a row is dropped: it is not drawn and
 `parseBlocks` does not answer it.
 
-**A text fills at most 10,000 cells.** A short row is filled out with empty cells to the header's
-width, as GitHub draws it, so a row of 3 cells under a header of 8 draws 8. The cells filled are
-counted over the whole text, every table in it, and a row whose filling would take the count past
-10,000 draws the cells it has and fills none.
+**A text fills no more cells than it has characters, and 10,000 at most.** A short row is filled
+out with empty cells to the header's width, as GitHub draws it, so a row of 3 cells under a header
+of 8 draws 8. The cells filled are counted over the whole text, every table in it, and a row whose
+filling would take the count past the text's allowance draws the cells it has and fills none. A
+later row whose filling still fits is filled.
 
 ## Why
 
@@ -37,6 +39,11 @@ are written out in full draws about one cell per two characters.
 wrote, one per character at most (`||||`). The same shape at 100,000 characters draws 59,954 cells
 in 1.6 s, and at 200,000, 109,954 in 3.0 s: what any text of one element per character costs.
 
+**And no more than its characters**, because a page renders many texts. A fixed 10,000 alone let a
+text of 1,136 characters, 20 columns over 527 rows of `|`, fill 10,541 cells, so a page of short
+comments drew about ten cells per character on it. With the allowance at the text's length, a text
+draws at most about two cells per character, filled and written together, on any page.
+
 **Columns and fills, not rows.** A cap on rows ends a long table written in full, which is ordinary
 data. A cap on columns is visible in the source, the header's 21st cell, and touches no table a
 document in this repository holds: the widest is 5 columns. Twenty is four times that, and a writer
@@ -51,8 +58,8 @@ fill 10,000 cells each.
 ## What this costs
 
 A table wider than 20 columns loses its columns past the 20th, silently: no marker says a column was
-dropped. A text that leaves out more than 10,000 cells across its tables draws its later short rows
-ragged. The corpus test against `marked` holds neither; a document that has one renders differently
+dropped. A text whose short rows leave out more cells than it has characters, or more than 10,000,
+draws its later short rows ragged: a header of 20 short cells over a dozen or so rows of one cell. The corpus test against `marked` holds neither; a document that has one renders differently
 from GitHub.
 
 A text of one cell per character, rows of `|` past the fills or rows of `||||`, still costs what
@@ -71,4 +78,6 @@ on a server render, which would let both numbers rise.
 200,000 characters, before and after, in `bench/README.md`. `packages/ui/tests/markdown.test.ts`:
 a table of 21 columns draws 20 and `parseBlocks` answers 20 for its header and rows; a table of 20
 is unchanged; a short row under a header of 8 draws 8 cells; the fills stop at 10,000 over two
-tables; the hostile shape draws at most one cell per character, counted at two sizes.
+tables, a row that fits after one that did not is filled; a short text fills no more cells than its
+characters; the hostile shape at 200,000 characters draws 10,000 cells more than its rows write,
+counted on the blocks and on a render.
