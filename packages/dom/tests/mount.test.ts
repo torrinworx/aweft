@@ -200,6 +200,13 @@ test('an element of 200,000 cells mounts in a moment', () => {
 	assert.equal(doc.body.textContent![7], 'b');
 });
 
+// A child's signals were spread into the call that collects them, which threw past about 120,000.
+test('an element takes a child holding 200,000 cells, more than a call takes as arguments', () => {
+	const doc = createDocument();
+	mount(doc.body, h('div', {}, h('p', { children: Array.from({ length: 200_000 }, () => mutable('a')) })));
+	assert.equal(doc.body.textContent!.length, 200_000);
+});
+
 test('a cell that empties and fills again comes back between its siblings', () => {
 	const doc = createDocument();
 	const [a, b, c] = [mutable<unknown>('a'), mutable<unknown>('b'), mutable<unknown>('c')];

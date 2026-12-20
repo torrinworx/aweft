@@ -999,3 +999,23 @@ test('a wide header over 200,000 characters of short rows draws at most 10,000 c
 	const markup = await render(h(Markdown, { source: small }), { context: context() });
 	assert.equal(markup.split('<td').length - 1, filledRows * 20 + (5_000 - filledRows));
 });
+
+// One paragraph of about 70,000 runs was spread into `h` by `Typography` and again by `h` into
+// `dom`'s, and 200,000 characters of each threw. A spread of 200,000, one level, throws too.
+for (const [name, source] of [
+	['`**a** ` repeated', filled('', '**a** ')],
+	['`` `a` `` repeated', filled('', '`a` ')],
+	['`\\*` repeated, twice as long', filled('', '\\*').repeat(2)],
+	['`[a](b) ` repeated', filled('', '[a](b) ')],
+] as const) {
+	test(`a long text of ${name} renders on a server`, async () => {
+		const markup = await render(h(Markdown, { source }), { context: context() });
+		assert.ok(markup.length > LONG / 4, 'the text rendered');
+	});
+}
+
+// The blocks of a text were spread into `h`, which threw past about 120,000 of them.
+test('a text of 130,000 rules renders on a server', async () => {
+	const markup = await render(h(Markdown, { source: '---\n'.repeat(130_000) }), { context: context() });
+	assert.equal(markup.split('<hr').length - 1, 130_000);
+});

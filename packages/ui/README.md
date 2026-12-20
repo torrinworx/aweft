@@ -86,6 +86,11 @@ repo.
 
 Everything else goes to `dom` unchanged: a bare name is an attribute, `$name` is a property.
 
+Children go in as the rest arguments or as the `children` prop, and the two are one: a themed child
+folds into the element's own bracket either way, and giving both is an assert. A spread puts every
+value on the engine's stack, which holds about 120,000, so a list that can be longer than that goes
+in as the prop: `h('ul', { children: rows.map(row) })` (design 344).
+
 An element with none of those is `dom`'s `h` exactly, node and all, so
 `const box = h('div', { class: 'box' })` is an element. **An element with any of them is a
 mounter, not a node**: the theme it gets depends on where it is mounted, and `dom` hands the
@@ -1214,8 +1219,9 @@ a heading or a figure a kind of text should not have, the way that kind wants it
 through an untrusted text such as a member's article or a comment, costs time that grows with the
 text's length: 200,000 characters of `[`, of `**a `, or of spaces then a letter each render in
 milliseconds. That is the patterns' cost alone. A text of many blocks or many marks still costs
-what drawing that many elements costs. A table draws at most 10,000 cells more than its rows
-write, however wide its header (design 343).
+what drawing that many elements costs, which grows with the text too: 200,000 characters of `# a`
+lines, 50,000 headings, render in about 0.9 s (design 344). A table draws at most 10,000 cells more
+than its rows write, however wide its header (design 343).
 
 **What is text.** An image inside a sentence, an image line that shares its paragraph with
 another line (two figures have a blank line between them), a fourth list level (it joins the item

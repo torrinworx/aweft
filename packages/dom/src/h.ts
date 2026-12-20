@@ -147,7 +147,8 @@ export function h(tag: unknown, props: Readonly<Record<string, unknown>> | null 
 		if (child === null || child === undefined) continue;
 		if (isBound(child)) {
 			if (tracing) traceNode(child);
-			signals.push(...child.signals);
+			// A loop, because a spread puts each signal on the stack and a child can hold any number.
+			for (const signal of child.signals) signals.push(signal);
 			placed(child.node);
 		} else if (isNodeLike(child)) {
 			if (tracing) traceNode(child);

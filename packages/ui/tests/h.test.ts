@@ -315,3 +315,23 @@ test('a themed element with a handler and a state cell still works after a hydra
 	assert.notEqual(button.getAttribute('class'), plain, 'a theme cell moves the class too');
 	stop();
 });
+
+// --- an element with many children (design 344) ----------------------------------------------------
+
+const items = (count: number): unknown[] => Array.from({ length: count }, (_, at) => h('li', { theme: 'box' }, String(at)));
+
+test('the children prop and the rest arguments are one: themed children fold into one bracket either way', async () => {
+	const written = '<!--[--><ul class="aw0"><li class="aw0">0</li><li class="aw0">1</li></ul><!--]-->';
+	assert.equal(await render(h('ul', { theme: 'box' }, ...items(2)), { context: context() }), written);
+	assert.equal(await render(h('ul', { theme: 'box', children: items(2) }), { context: context() }), written);
+	assert.throws(() => h('ul', { children: items(1) }, 'x'), /cannot also take children as a property/);
+});
+
+// `h` spread its children into `dom`'s `h`, so a caller's own spread of 100,000 was on the stack
+// twice and threw, and an element folding a child spread that child's claims, 200,000 here.
+test('an element takes 100,000 themed children as arguments and 200,000 as the prop, inside another', async () => {
+	const count = (markup: string): number => markup.split('<li').length - 1;
+	assert.equal(count(await render(h('ul', { theme: 'box' }, ...items(100_000)), { context: context() })), 100_000);
+	const nested = h('div', { theme: 'box' }, h('ul', { theme: 'box', children: items(200_000) }));
+	assert.equal(count(await render(nested, { context: context() })), 200_000);
+});
