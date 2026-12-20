@@ -3,6 +3,9 @@
 Amended by design 133: a handler is a `$on<type>` property rather than an `addEventListener` call,
 and two of the state props follow different events for the same reason.
 
+Amended by design 344: children go on to `dom`'s `h` as the `children` prop, and the prop folds a
+themed child as the rest arguments do.
+
 ## Decision
 
 `@aweftjs/ui` exports `h`, `svg` and `html`. Each makes its nodes through `dom`'s
