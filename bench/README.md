@@ -43,7 +43,8 @@ Follow it in order. A step skipped is how a change that did nothing gets kept.
 | `dom-live.ts` | What 1,000 rows still hold in Chromium once they are up, by the function that allocated it, both idioms | `node bench/dom-live.ts` |
 | `hoist.ts` | What static hoisting is worth in Chromium: the benchmark row built through `h` calls against one `template` instance, inside a mount and outside one | `node bench/hoist.ts` |
 | `perf-lab.ts` | The row path in Chromium at a finer grain: small operations repeated inside the timed block, the cell-of-array idiom that is the only caller of `setItems`, the same row as a hoisted template on the `compiled:` lines, and the DOM calls per row for both | `node bench/perf-lab.ts [label]` |
-| `markdown.ts` | What `Markdown` costs on a server render at 10,000, 50,000 and 100,000 characters of each hostile shape, and how much it grows when the text doubles | `node --conditions=aweft-source --import @aweftjs/build/loader bench/markdown.ts [shape]` |
+| `markdown.ts` | What `Markdown` costs on a server render at 10,000, 50,000, 100,000 and 200,000 characters of each hostile shape, and how much it grows when the text doubles | `node --conditions=aweft-source --import @aweftjs/build/loader bench/markdown.ts [shape]` |
+| `children.ts` | What one element with 10,000 to 200,000 themed children costs on a server render, given as arguments and as the `children` prop | `node --conditions=aweft-source --import @aweftjs/build/loader bench/children.ts` |
 
 `npm run bench` runs all of them in order. The six browser scripts, `dom-rows.ts`,
 `dom-heap.ts`, `dom-alloc.ts`, `dom-live.ts`, `perf-lab.ts` and `hoist.ts`, need the Chromium the root gate installs (`npm run browser`); they emit the
