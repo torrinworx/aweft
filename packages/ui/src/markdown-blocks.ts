@@ -50,7 +50,7 @@ export interface FigureBlock {
 	readonly width: number | null;
 	readonly height: number | null;
 }
-/** A pipe table: the header's cells, each column's alignment, and the rows, each padded or cut to the header's width. */
+/** A pipe table: the header's first 20 cells, each column's alignment, and the rows, each cut to the header's width and padded to it while the text's 10,000 filled cells last. */
 export interface TableBlock {
 	readonly kind: 'table';
 	readonly header: readonly string[];
@@ -156,6 +156,11 @@ export const slugger = (): ((text: string) => string) => {
 	};
 };
 
+/** The most columns a table holds; a cell past the last is dropped. */
+const COLUMNS = 20;
+/** The most empty cells a text's short rows are filled out with; a row past it draws what it has. */
+const FILLS = 10_000;
+
 /** A table row's cells: split at each pipe not escaped, the outer pipes dropped, `\|` unescaped. */
 const cells = (line: string): string[] => {
 	const found: string[] = [];
@@ -255,6 +260,7 @@ export const parseBlocks = (source: string): Block[] => {
 	const blocks: Block[] = [];
 	const id = slugger();
 	let at = 0;
+	let filled = 0;
 
 	while (at < lines.length) {
 		const line = lines[at]!;
@@ -313,14 +319,21 @@ export const parseBlocks = (source: string): Block[] => {
 		}
 
 		if (line.includes('|') && at + 1 < lines.length && DELIMITER.test(lines[at + 1]!) && lines[at + 1]!.includes('-')) {
-			const header = cells(line);
-			const align = cells(lines[at + 1]!).map(alignOf);
+			// A short row is filled out to the header's width, and a wide header over short rows would
+			// then draw cells with the square of the text: so a table holds 20 columns, and a text
+			// fills 10,000 cells at most (design 343).
+			const header = cells(line).slice(0, COLUMNS);
+			const align = cells(lines[at + 1]!).slice(0, COLUMNS).map(alignOf);
 			const rows: string[][] = [];
 			at += 2;
 			while (at < lines.length && lines[at]!.includes('|') && lines[at]!.trim() !== '') {
 				const row = cells(lines[at]!);
-				// A short row is padded and a long one cut, so every row has the header's width.
-				rows.push(header.map((_, column) => row[column] ?? ''));
+				const short = Math.max(0, header.length - row.length);
+				if (short > FILLS - filled) rows.push(row.slice(0, header.length));
+				else {
+					filled += short;
+					rows.push(header.map((_, column) => row[column] ?? ''));
+				}
 				at += 1;
 			}
 			blocks.push({ kind: 'table', header, align, rows });
