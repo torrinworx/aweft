@@ -272,7 +272,10 @@ const textHandle = (ctx: Ctx, item: unknown, before: Before): Handle => {
  */
 const beforeOf = (signal: ChildSignal): Before => () => {
 	for (let s = signal.next; s !== null && s.staticNext === signal.staticNext; s = s.next) {
-		const node = s.handle?.first() ?? null;
+		// Siblings mount in order, so one with no handle yet is followed by more of the same, and
+		// none holds a node: stopping here keeps a first mount of n siblings from walking n squared.
+		if (s.handle === null) break;
+		const node = s.handle.first();
 		if (node !== null) return node;
 	}
 	return signal.staticNext;

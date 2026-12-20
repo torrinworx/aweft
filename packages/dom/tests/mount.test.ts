@@ -185,3 +185,29 @@ test('a mount of 200,000 components runs every body in a moment', () => {
 	assert.equal(ran, 200_000);
 	assert.ok(took < 2_000, `200,000 bodies took ${took.toFixed(0)} ms`);
 });
+
+// Each cell looked for its place through every sibling after it, none mounted yet: 100,000 took
+// 9.3 s. Now 200,000 take about 0.3 s.
+test('an element of 200,000 cells mounts in a moment', () => {
+	const doc = createDocument();
+	const cells = Array.from({ length: 200_000 }, () => mutable('a'));
+	const start = performance.now();
+	mount(doc.body, h('p', { children: cells }));
+	const took = performance.now() - start;
+	assert.equal(doc.body.textContent!.length, 200_000);
+	assert.ok(took < 2_000, `200,000 cells took ${took.toFixed(0)} ms`);
+	cells[7]!.set('b');
+	assert.equal(doc.body.textContent![7], 'b');
+});
+
+test('a cell that empties and fills again comes back between its siblings', () => {
+	const doc = createDocument();
+	const [a, b, c] = [mutable<unknown>('a'), mutable<unknown>('b'), mutable<unknown>('c')];
+	mount(doc.body, h('p', {}, a, b, c, h('i')));
+	b.set(null);
+	a.set(null);
+	assert.equal(toHtml(doc.body), '<body><p>c<i></i></p></body>');
+	b.set(h('em', {}, 'b'));
+	a.set('a');
+	assert.equal(toHtml(doc.body), '<body><p>a<em>b</em>c<i></i></p></body>');
+});
