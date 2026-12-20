@@ -8,6 +8,9 @@ Superseded in part by design 341: an autolink and a bare URL are links, a backsl
 the mark it guards, and `without` leaves inline rules out. The autolink and the escape leave the
 text paragraph below.
 
+Amended by design 342: every pattern reads a text in time that grows with its length, and the
+link, image and bold rules answer their own matches.
+
 ## Decision
 
 `@aweftjs/ui` exports `Markdown`: `<Markdown source modifiers code />` renders a markdown

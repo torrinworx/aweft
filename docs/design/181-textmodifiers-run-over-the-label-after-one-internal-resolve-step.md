@@ -3,6 +3,9 @@
 Amended by design 278: the resolve step is filled. A `label` that is a text token resolves to
 the string its catalog holds before the modifiers run, so a modifier matches the translated word.
 
+Amended by design 342: inside `ui`, a modifier may answer its own matches, what `matchAll` on its
+`check` would answer, so a pattern that reads to the end of a line from every start is read once.
+
 ## Decision
 
 `TextModifiers` is a context holding a list of `{ check, return }`. `Typography` runs the list

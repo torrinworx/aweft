@@ -64,6 +64,13 @@ const patternOf = (check: string | RegExp): RegExp => {
 	return new RegExp(check.source, check.flags);
 };
 
+/**
+ * Internal to this package: a modifier may carry, under this key, a function that answers what
+ * `text.matchAll(check)` would, the same matches at the same places, found without reading the
+ * text again from every start (design 342). `Markdown`'s link, image and bold rules carry one.
+ */
+export const MATCHES: unique symbol = Symbol('aweft.ui.matches');
+
 /** One piece of the label a modifier claimed. */
 interface Found {
 	readonly start: number;
@@ -77,7 +84,8 @@ interface Found {
 const matchesIn = (text: string, modifiers: readonly TextModifier[]): Found[] => {
 	const found: Found[] = [];
 	for (let at = 0; at < modifiers.length; at += 1) {
-		for (const hit of text.matchAll(patternOf(modifiers[at]!.check))) {
+		const modifier = modifiers[at]! as TextModifier & { [MATCHES]?: (text: string) => Iterable<RegExpExecArray> };
+		for (const hit of modifier[MATCHES]?.(text) ?? text.matchAll(patternOf(modifier.check))) {
 			// A pattern that can match nothing, such as /x*/g, hits at every position. Rendering
 			// those would put an element between every pair of characters.
 			if (hit[0].length === 0) continue;

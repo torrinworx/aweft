@@ -14,10 +14,10 @@ import { assert } from './assert.ts';
 import { Checkbox } from './checkbox.tsx';
 import { elementFor } from './control.ts';
 import { h } from './h.ts';
-import { isSafeHref, parseBlocks, toggled } from './markdown-blocks.ts';
+import { isSafeHref, linkWords, parseBlocks, toggled } from './markdown-blocks.ts';
 import type { Align, Block, FigureBlock, ListBlock, ListItem } from './markdown-blocks.ts';
 import { isSource, isWritable, through } from './source.ts';
-import { TextModifiers, Typography, splitByModifiers } from './typography.tsx';
+import { MATCHES, TextModifiers, Typography, splitByModifiers } from './typography.tsx';
 import type { TextModifier } from './typography.tsx';
 
 /** What `Markdown` takes. Everything not named here goes to the element. */
@@ -68,6 +68,48 @@ const ITALIC = /(?<![\w*\\])\*(?!\s)[^*\n]+?(?<![\s\\])\*(?![\w*])|(?<![\w_\\])_
 const link = (href: string, ...children: unknown[]): unknown => h('a', { theme: 'markdown_link', href }, ...children);
 
 /**
+ * What `text.matchAll(pattern)` answers, without trying a start an earlier failure already ruled
+ * out (design 342).
+ *
+ * A form is what a match starts with and what it reads from there before it can fail: the words
+ * of a link up to the next `]` or line end, a bold run to the end of its line. Every later start of
+ * the same form before the end of that read reads up to the same place and goes on from it the same
+ * way, so once one start fails, those fail too. The pattern alone tries each of them again, which
+ * reads a line of `[` once per `[`.
+ */
+const once = (pattern: RegExp, forms: readonly (readonly [head: RegExp, run: RegExp])[]) => function* (text: string): Generator<RegExpExecArray> {
+	const whole = new RegExp(pattern.source, `${pattern.flags.replace('g', '')}y`);
+	const heads = forms.map(([head]) => new RegExp(head.source, 'y'));
+	const runs = forms.map(([, run]) => new RegExp(run.source, 'y'));
+	const starts = new RegExp(forms.map(([head]) => head.source).join('|'), 'g');
+	const failsTo = forms.map(() => 0);
+	for (let start = starts.exec(text); start !== null; start = starts.exec(text)) {
+		const at = start.index;
+		starts.lastIndex = at + 1;
+		const form = heads.findIndex((head) => { head.lastIndex = at; return head.test(text); });
+		if (at < failsTo[form]!) continue;
+		whole.lastIndex = at;
+		const hit = whole.exec(text);
+		if (hit !== null) {
+			starts.lastIndex = whole.lastIndex;
+			yield hit;
+			continue;
+		}
+		runs[form]!.lastIndex = heads[form]!.lastIndex;
+		runs[form]!.test(text);
+		failsTo[form] = runs[form]!.lastIndex;
+	}
+};
+
+// A link's start is a `[` not after an image's `!`, with a word in it; an image's is `![`. Either
+// reads its words up to the first `]` or line end, the only place its `]` can be.
+const LINK_MATCHES = once(LINK, [[/(?<!(?<!\\)!)\[(?=[^\]\n])/, /[^\]\n]*/]]);
+const IMAGE_MATCHES = once(IMAGE, [[/!\[/, /[^\]\n]*/]]);
+// Bold's two forms each look for their closing marks to the end of the line: a later opening of the
+// same form finds no closing mark the earlier one did not already pass over.
+const BOLD_MATCHES = once(BOLD, [[/(?<!\\)\*\*(?=\S)/, /[^\n]*/], [/(?<![\w\\])__(?=\S)/, /[^\n]*/]]);
+
+/**
  * The markdown modifiers a page did not leave out, over a list that already holds the
  * application's own.
  *
@@ -81,7 +123,7 @@ const withMarkdown = (own: readonly TextModifier[], without: ReadonlySet<string>
 		const list: TextModifier[] = [...own];
 		const on = (rule: Rule): boolean => !without.has(rule);
 		const inner = (text: string): unknown[] => splitByModifiers(text, list);
-		list.push({ check: IMAGE, return: (match) => match });
+		list.push({ check: IMAGE, return: (match) => match, [MATCHES]: IMAGE_MATCHES });
 		if (on('code')) list.push({
 			check: CODE_SPAN,
 			return: (match) => {
@@ -92,6 +134,7 @@ const withMarkdown = (own: readonly TextModifier[], without: ReadonlySet<string>
 		});
 		if (linkText !== null && on('link')) list.push({
 			check: LINK,
+			[MATCHES]: LINK_MATCHES,
 			return: (match) => {
 				const parts = /^\[([^\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)$/.exec(match)!;
 				// An escape in the destination is undone first, so the check reads the address the
@@ -123,6 +166,7 @@ const withMarkdown = (own: readonly TextModifier[], without: ReadonlySet<string>
 		});
 		if (on('bold')) list.push({
 			check: BOLD,
+			[MATCHES]: BOLD_MATCHES,
 			return: (match) => h('strong', { theme: 'markdown_bold' }, ...inner(match.slice(2, -2))),
 		});
 		if (on('italic')) list.push({
@@ -137,8 +181,7 @@ const withMarkdown = (own: readonly TextModifier[], without: ReadonlySet<string>
 const alignSegment = (align: Align): string | null => (align === 'center' || align === 'right' ? align : null);
 
 /** The words of an item with its marks dropped, for the box's name, and of a figure's alt text. */
-const wordsOf = (text: string): string => text
-	.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+const wordsOf = (text: string): string => linkWords(text)
 	.replace(/[`*_]/g, '')
 	.trim();
 

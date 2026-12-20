@@ -1210,6 +1210,13 @@ a heading or a figure a kind of text should not have, the way that kind wants it
 	block={(held) => held.kind === 'figure' ? <Typography type="p1" label={held.src} /> : undefined} />
 ```
 
+**Each pattern reads a line once** (design 342). A mark that opens and never closes, repeated
+through an untrusted text such as a member's article or a comment, costs time that grows with the
+text's length: 200,000 characters of `[`, of `**a `, or of spaces then a letter each render in
+milliseconds. That is the patterns' cost alone. A text of many blocks or many marks still costs
+what drawing that many elements costs, and a table's short rows are filled out to the header's
+width, so a wide header over many short rows draws a cell per column per row.
+
 **What is text.** An image inside a sentence, an image line that shares its paragraph with
 another line (two figures have a blank line between them), a fourth list level (it joins the item
 above it, as written), a footnote, an HTML tag, a reference link, a setext heading, an indented

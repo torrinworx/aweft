@@ -911,3 +911,38 @@ test('element decorates the node it was handed, and theme appends to the entry',
 	assert.equal(found.getAttribute('class'), ui.theme.classes(ui.theme.base(), ['markdown', 'docs']));
 	stop();
 });
+
+// --- a long hostile text (design 342) ------------------------------------------------------------
+
+// Each shape held a server render for seconds when a pattern read the line again from every
+// start: at 100,000 characters from 0.7 s (`**a `) to 7.0 s (a heading, spaces, a word), growing
+// four times when the text doubled. Read once, each renders in milliseconds, so the bound is wide
+// enough for a busy machine and still far under what the old patterns took.
+const LONG = 200_000;
+const filled = (head: string, unit: string, tail = ''): string =>
+	head + unit.repeat(Math.floor((LONG - head.length - tail.length) / unit.length)) + tail;
+for (const [name, source] of [
+	['spaces then a letter', filled('', ' ', 'a')],
+	['`**a ` repeated', filled('', '**a ')],
+	['`__a ` repeated', filled('', '__a ')],
+	['`![a` repeated', filled('', '![a')],
+	['`[` repeated', filled('', '[')],
+	['`[a` repeated', filled('', '[a')],
+	['a heading, spaces, a word', filled('# a', ' ', 'b')],
+	['a heading closed by `#` after spaces then a word', filled('# a', ' ', '#b')],
+	['a heading of `[`', filled('# ', '[')],
+	['a heading of `[a](`', filled('# ', '[a](')],
+	['a task of `[`', filled('- [ ] ', '[')],
+	['a caption of `[a](`', filled('![', '[a](', '](x)')],
+	['a table row, then spaces', filled('a|b\n', ' ', 'x')],
+	['a delimiter row, then spaces', filled('a|b\n|-', ' ', 'x')],
+	['an item, spaces, a line separator', filled('- ', ' ', 'a\u2028')],
+] as const) {
+	test(`a long text of ${name} renders on a server in a moment`, async () => {
+		const start = performance.now();
+		const markup = await render(h(Markdown, { source }), { context: context() });
+		const took = performance.now() - start;
+		assert.ok(markup.length > 0, 'the text rendered');
+		assert.ok(took < 500, `${String(LONG)} characters took ${took.toFixed(0)} ms`);
+	});
+}
