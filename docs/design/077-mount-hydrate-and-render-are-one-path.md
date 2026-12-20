@@ -1,5 +1,7 @@
 # 077: Mount, hydrate and static render are one path with a mode
 
+Amended by design 344: the queue is read with an index, so a drain takes each job in constant time.
+
 ## Decision
 
 `dom` has one mounter. It walks an item (a primitive, a node, an iterable, a document array,

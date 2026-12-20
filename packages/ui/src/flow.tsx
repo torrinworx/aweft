@@ -65,7 +65,8 @@ export const Switch = (props: {
 			continue;
 		}
 		if (child.name === 'default') {
-			fallback.push(...child.props.children);
+			// A loop, because a spread puts each child on the stack and a slot can hold any number.
+			for (const item of child.props.children) fallback.push(item);
 			continue;
 		}
 		assert(child.name === 'case', `Switch knows the slots case and default and was given ${child.name}; rename the mark`);

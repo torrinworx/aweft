@@ -460,7 +460,8 @@ export const foldChildren = (children: unknown[]): { children: unknown[]; claims
 		if (isWrapped(child)) {
 			const inner = openWrapped(child);
 			out.push(inner.made);
-			claims.push(...inner.claims);
+			// A loop, because a spread puts each claim on the stack and a child can hold any number.
+			for (const claim of inner.claims) claims.push(claim);
 			continue;
 		}
 		out.push(child);

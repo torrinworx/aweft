@@ -86,6 +86,11 @@ repo.
 
 Everything else goes to `dom` unchanged: a bare name is an attribute, `$name` is a property.
 
+Children go in as the rest arguments or as the `children` prop, and the two are one: a themed child
+folds into the element's own bracket either way, and giving both is an assert. A spread puts every
+value on the engine's stack, which holds about 120,000, so a list that can be longer than that goes
+in as the prop: `h('ul', { children: rows.map(row) })` (design 344).
+
 An element with none of those is `dom`'s `h` exactly, node and all, so
 `const box = h('div', { class: 'box' })` is an element. **An element with any of them is a
 mounter, not a node**: the theme it gets depends on where it is mounted, and `dom` hands the
@@ -1134,7 +1139,7 @@ import { Markdown } from '@aweftjs/ui';
 |---|---|---|---|
 | `Markdown` | a `<div>` on `markdown` holding one element per block of a markdown string | `source`, `modifiers`, `without`, `code`, `block`, `element`, `theme` | `markdown` |
 
-**What it renders** (designs 288, 296 and 341). A markdown string, or a cell holding one, as themed
+**What it renders** (designs 288, 296, 341 and 343). A markdown string, or a cell holding one, as themed
 blocks whose text runs are `Typography`, for the subset a README and a post use:
 
 | written | rendered as |
@@ -1146,7 +1151,7 @@ blocks whose text runs are `Typography`, for the subset a README and a post use:
 | an item indented under another | a child list inside that `<li>`, after its text, on `markdown_list_nested`; three levels, and a fourth is text. An item nests when it is indented to where the text above it starts (two spaces under `- a`, three under `1. a`, a tab counts as four) |
 | `- [ ]` and `- [x]` | an item on `markdown_item_task` with a `Checkbox` that follows the source; it nests as a plain item does |
 | a line that is only `![alt](src)`, alone in its paragraph | a `<figure>` on `markdown_figure` holding an `<img>` on `markdown_image` with the alt text on `alt`, or a `<video controls>` on `markdown_video` when the source ends in `.mp4`, `.webm` or `.mov`; with a `<figcaption>` holding `Typography` `p2` on `markdown_caption` over the alt text when it is not empty, so a link or emphasis in a caption renders. `![alt](src =640x480)` puts `width` and `height` on the element. The source passes the check a link's `href` passes below, and a path with no scheme passes, so `/media/a.png` is a figure and `data:` or `javascript:` is text |
-| a table with a delimiter row | a `<table>` on `markdown_tabular` in the `table_scroll` box, with the `table_head`, `table_line`, `table_heading` and `table_cell` parts; `:--:` and `--:` align a column |
+| a table with a delimiter row | a `<table>` on `markdown_tabular` in the `table_scroll` box, with the `table_head`, `table_line`, `table_heading` and `table_cell` parts; `:--:` and `--:` align a column. It holds the first 20 columns: a cell past the 20th in the header, the delimiter row or a row is dropped. A short row is filled out with empty cells to the header's width when that fits in what the text may fill, as many cells as it has characters and 10,000 at most; a row it does not fit draws the cells it has (design 343) |
 | `>` lines | a `<blockquote>` on `markdown_quote`, one paragraph |
 | `---`, `***`, `___` | an `<hr>` on `markdown_rule` |
 
@@ -1214,8 +1219,9 @@ a heading or a figure a kind of text should not have, the way that kind wants it
 through an untrusted text such as a member's article or a comment, costs time that grows with the
 text's length: 200,000 characters of `[`, of `**a `, or of spaces then a letter each render in
 milliseconds. That is the patterns' cost alone. A text of many blocks or many marks still costs
-what drawing that many elements costs, and a table's short rows are filled out to the header's
-width, so a wide header over many short rows draws a cell per column per row.
+what drawing that many elements costs, which grows with the text too: 200,000 characters of `# a`
+lines, 50,000 headings, render in about 0.9 s (design 344). A table fills no more cells than the text
+has characters, however wide its header (design 343).
 
 **What is text.** An image inside a sentence, an image line that shares its paragraph with
 another line (two figures have a blank line between them), a fourth list level (it joins the item
@@ -1264,7 +1270,7 @@ second grammar that disagrees. `parseBlocks(source)` answers the blocks in order
 | `paragraph` (`ParagraphBlock`) | `text`: lines joined by a space, `\n` for a line break |
 | `code` (`CodeBlock`) | `language` (the word after the fence, or null), `text` |
 | `list` (`ListBlock`) | `ordered`, `start`, `items`: each a `ListItem` with `text`, `task` (`open`, `done` or null), `line` (the source line it starts on) and `children` (the lists under it) |
-| `table` (`TableBlock`) | `header`, `align` (one `Align` per column: `left`, `center`, `right` or null), `rows` |
+| `table` (`TableBlock`) | `header` (its first 20 cells), `align` (one `Align` per column: `left`, `center`, `right` or null), `rows` (each cut to the header's width, and filled out to it when that fits in what the text may fill) |
 | `quote` (`QuoteBlock`) | `text` |
 | `rule` (`RuleBlock`) | nothing |
 | `figure` (`FigureBlock`) | `media` (`image` or `video`), `src`, `alt`, `width`, `height` |

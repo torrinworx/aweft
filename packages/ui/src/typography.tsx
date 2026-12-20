@@ -144,7 +144,7 @@ const labelOf = (context: unknown, raw: unknown, modifiers: readonly TextModifie
 	if (out.length === 1 && out[0] === text) return text;
 	// A provider mounts its children in place and adds no node, so this changes nothing a page or
 	// a hydration sees.
-	return h(TextModifiers, { value: NONE }, ...out);
+	return h(TextModifiers, { value: NONE, children: out });
 };
 
 const HEADINGS: ReadonlySet<string> = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
@@ -225,9 +225,11 @@ export const Typography = (props: TypographyProps): Mounter => (elem, _item, bef
 
 	const node = h(
 		element === null || element === undefined ? elementOf(held) : elementFor(element),
-		{ ...rest, theme: ['text', through(type, segmentsOf), theme] },
-		through(shown, (value) => labelOf(context, value, modifiers)),
-		...(children ?? []),
+		{
+			...rest,
+			theme: ['text', through(type, segmentsOf), theme],
+			children: [through(shown, (value) => labelOf(context, value, modifiers)), ...(children ?? [])],
+		},
 	);
 	const remove = mount(elem, node, before, context);
 	return (arg) => {

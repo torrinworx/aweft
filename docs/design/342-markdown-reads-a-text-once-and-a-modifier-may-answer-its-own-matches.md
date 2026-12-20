@@ -4,6 +4,9 @@ Amends design 181 (how `TextModifiers` finds its matches) and design 288 (the pa
 reads with, as designs 296 and 341 extended them). What either reads is unchanged: every block,
 id, box name, link, image and run of bold is the one it was.
 
+Amended by design 343: what a table draws grows with the text too, because a table holds 20 columns
+and a text fills at most 10,000 cells.
+
 ## Decision
 
 **Every pattern `Markdown` runs reads a text in time that grows with its length, not with its

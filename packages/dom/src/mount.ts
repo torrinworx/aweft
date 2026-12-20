@@ -95,9 +95,12 @@ const drain = (root: Root): void => {
 	root.draining = true;
 	let failure: unknown;
 	let failed = false;
+	// An index, not `shift()`, which moves every job behind the one it takes (design 344).
+	let next = 0;
 	try {
-		while (root.queue.length > 0) {
-			const job = root.queue.shift()!;
+		while (next < root.queue.length) {
+			const job = root.queue[next]!;
+			next += 1;
 			try {
 				job();
 			} catch (error) {
@@ -109,6 +112,7 @@ const drain = (root: Root): void => {
 			}
 		}
 	} finally {
+		root.queue.splice(0, next);
 		root.draining = false;
 	}
 	if (failed) throw failure;
@@ -268,7 +272,10 @@ const textHandle = (ctx: Ctx, item: unknown, before: Before): Handle => {
  */
 const beforeOf = (signal: ChildSignal): Before => () => {
 	for (let s = signal.next; s !== null && s.staticNext === signal.staticNext; s = s.next) {
-		const node = s.handle?.first() ?? null;
+		// Siblings mount in order, so one with no handle yet is followed by more of the same, and
+		// none holds a node: stopping here keeps a first mount of n siblings from walking n squared.
+		if (s.handle === null) break;
+		const node = s.handle.first();
 		if (node !== null) return node;
 	}
 	return signal.staticNext;

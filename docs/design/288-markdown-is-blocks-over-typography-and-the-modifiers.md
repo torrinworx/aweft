@@ -11,6 +11,9 @@ text paragraph below.
 Amended by design 342: every pattern reads a text in time that grows with its length, and the
 link, image and bold rules answer their own matches.
 
+Amended by design 343: a table holds 20 columns, and a text fills at most 10,000 cells of its short
+rows.
+
 ## Decision
 
 `@aweftjs/ui` exports `Markdown`: `<Markdown source modifiers code />` renders a markdown

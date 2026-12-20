@@ -157,3 +157,64 @@ test('a mounter receives the target, its anchor and the context, and its result 
 test('a target with no document and no page is refused', () => {
 	assert.throws(() => mount({ insertBefore: () => null, removeChild: () => null, replaceChild: () => null }, 'x'), /document/);
 });
+
+// --- a long queue and a wide element (design 344) ---------------------------------------------------
+
+test('a job runs once: a later drain on the same mount runs only what was queued after the last', () => {
+	const doc = createDocument();
+	const runs = { a: 0, b: 0 };
+	const A = () => { runs.a += 1; return 'a'; };
+	const B = () => { runs.b += 1; return 'b'; };
+	const shown = mutable<unknown>(h(B));
+	mount(doc.body, h('div', {}, h(A), shown));
+	shown.set(h(B));
+	assert.deepEqual(runs, { a: 1, b: 2 });
+	assert.equal(toHtml(doc.body), '<body><div>ab</div></body>');
+});
+
+// Taking each job with `shift()` moved the whole queue every time: 200,000 bodies took 11.8 s and
+// grew about four times when the count doubled. Read with an index they take about 0.2 s, so the
+// bound is wide for a busy machine and still far under the old cost.
+test('a mount of 200,000 components runs every body in a moment', () => {
+	const doc = createDocument();
+	let ran = 0;
+	const Item = () => { ran += 1; return null; };
+	const start = performance.now();
+	mount(doc.body, h('div', { children: Array.from({ length: 200_000 }, () => h(Item, {})) }));
+	const took = performance.now() - start;
+	assert.equal(ran, 200_000);
+	assert.ok(took < 2_000, `200,000 bodies took ${took.toFixed(0)} ms`);
+});
+
+// Each cell looked for its place through every sibling after it, none mounted yet: 100,000 took
+// 9.3 s. Now 200,000 take about 0.3 s.
+test('an element of 200,000 cells mounts in a moment', () => {
+	const doc = createDocument();
+	const cells = Array.from({ length: 200_000 }, () => mutable('a'));
+	const start = performance.now();
+	mount(doc.body, h('p', { children: cells }));
+	const took = performance.now() - start;
+	assert.equal(doc.body.textContent!.length, 200_000);
+	assert.ok(took < 2_000, `200,000 cells took ${took.toFixed(0)} ms`);
+	cells[7]!.set('b');
+	assert.equal(doc.body.textContent![7], 'b');
+});
+
+// A child's signals were spread into the call that collects them, which threw past about 120,000.
+test('an element takes a child holding 200,000 cells, more than a call takes as arguments', () => {
+	const doc = createDocument();
+	mount(doc.body, h('div', {}, h('p', { children: Array.from({ length: 200_000 }, () => mutable('a')) })));
+	assert.equal(doc.body.textContent!.length, 200_000);
+});
+
+test('a cell that empties and fills again comes back between its siblings', () => {
+	const doc = createDocument();
+	const [a, b, c] = [mutable<unknown>('a'), mutable<unknown>('b'), mutable<unknown>('c')];
+	mount(doc.body, h('p', {}, a, b, c, h('i')));
+	b.set(null);
+	a.set(null);
+	assert.equal(toHtml(doc.body), '<body><p>c<i></i></p></body>');
+	b.set(h('em', {}, 'b'));
+	a.set('a');
+	assert.equal(toHtml(doc.body), '<body><p>a<em>b</em>c<i></i></p></body>');
+});

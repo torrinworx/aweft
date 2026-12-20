@@ -48,7 +48,9 @@ Build list items per row, with a component under `each`, and there is no element
 ## Elements: `h` and `html`
 
 `h(tag, props, ...children)` is what `html` compiles to at runtime, and what a JSX transform
-targets. A bare prop name is an attribute; `$name` is a property on the element, which is
+targets. The children can go in as the `children` prop instead, which is how a list longer than a
+call takes goes in: a spread puts each value on the engine's stack, and past about 120,000 it throws
+before `h` runs (design 344). A bare prop name is an attribute; `$name` is a property on the element, which is
 how `value`, `checked`, `textContent`, and every event handler (`$onclick`) are set. `$style`
 takes an object and writes each key onto `element.style`.
 

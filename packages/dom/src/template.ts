@@ -231,7 +231,8 @@ const applyChildren = (
 			anchored(node);
 		};
 		if (isBound(value)) {
-			signals.push(...value.signals);
+			// A loop, because a spread puts each signal on the stack and a child can hold any number.
+			for (const signal of value.signals) signals.push(signal);
 			placed(value.node);
 		} else if (isNodeLike(value)) {
 			placed(value);

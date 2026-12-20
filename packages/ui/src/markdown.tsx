@@ -65,7 +65,7 @@ const BOLD_ITALIC = /(?<!\\)\*\*\*(?!\s)[^*\n]+?(?<![\s\\])\*\*\*|(?<![\w\\])___
 const BOLD = /(?<!\\)\*\*(?!\s)[^\n]+?(?<![\s\\])\*\*|(?<![\w\\])__(?!\s)[^\n]+?(?<![\s\\])__(?!\w)/g;
 const ITALIC = /(?<![\w*\\])\*(?!\s)[^*\n]+?(?<![\s\\])\*(?![\w*])|(?<![\w_\\])_(?!\s)[^_\n]+?(?<![\s\\])_(?![\w_])/g;
 
-const link = (href: string, ...children: unknown[]): unknown => h('a', { theme: 'markdown_link', href }, ...children);
+const link = (href: string, children: unknown[]): unknown => h('a', { theme: 'markdown_link', href, children });
 
 /**
  * What `text.matchAll(pattern)` answers, without trying a start an earlier failure already ruled
@@ -143,7 +143,7 @@ const withMarkdown = (own: readonly TextModifier[], without: ReadonlySet<string>
 				// Where it says, unless where it says is a scheme that runs something: then the
 				// characters written, because a markdown string is not trusted to run script on a click.
 				if (!isSafeHref(href)) return match;
-				return link(href, ...splitByModifiers(parts[1]!, linkText));
+				return link(href, splitByModifiers(parts[1]!, linkText));
 			},
 		});
 		if (linkText !== null && on('autolink')) list.push({
@@ -151,27 +151,27 @@ const withMarkdown = (own: readonly TextModifier[], without: ReadonlySet<string>
 			return: (match) => {
 				const address = match.slice(1, -1);
 				const href = /^[a-z][a-z0-9+.-]{1,31}:/i.test(address) ? address : `mailto:${address}`;
-				return isSafeHref(href) ? link(href, address) : match;
+				return isSafeHref(href) ? link(href, [address]) : match;
 			},
 		});
-		if (linkText !== null && on('url')) list.push({ check: BARE_URL, return: (match) => link(match, match) });
+		if (linkText !== null && on('url')) list.push({ check: BARE_URL, return: (match) => link(match, [match]) });
 		if (on('escape')) list.push({ check: ESCAPE, return: (match) => match.slice(1) });
 		// With one of the two left out, `***both***` is the characters written, rather than the
 		// other rule taking two of the three marks and leaving a stray one.
 		if (on('bold') || on('italic')) list.push({
 			check: BOLD_ITALIC,
 			return: (match) => (on('bold') && on('italic')
-				? h('strong', { theme: 'markdown_bold' }, h('em', { theme: 'markdown_italic' }, ...inner(match.slice(3, -3))))
+				? h('strong', { theme: 'markdown_bold' }, h('em', { theme: 'markdown_italic', children: inner(match.slice(3, -3)) }))
 				: match),
 		});
 		if (on('bold')) list.push({
 			check: BOLD,
 			[MATCHES]: BOLD_MATCHES,
-			return: (match) => h('strong', { theme: 'markdown_bold' }, ...inner(match.slice(2, -2))),
+			return: (match) => h('strong', { theme: 'markdown_bold', children: inner(match.slice(2, -2)) }),
 		});
 		if (on('italic')) list.push({
 			check: ITALIC,
-			return: (match) => h('em', { theme: 'markdown_italic' }, ...inner(match.slice(1, -1))),
+			return: (match) => h('em', { theme: 'markdown_italic', children: inner(match.slice(1, -1)) }),
 		});
 		return list;
 	};
@@ -248,16 +248,17 @@ export const Markdown = (props: MarkdownProps): Mounter => (elem, _item, before,
 	const listOf = (held: ListBlock, nested: boolean): unknown => h(held.ordered ? 'ol' : 'ul', {
 		theme: ['markdown_list', held.ordered ? 'ordered' : null, nested ? 'nested' : null],
 		start: held.ordered && held.start !== 1 ? held.start : undefined,
-	}, ...held.items.map(item));
+		children: held.items.map(item),
+	});
 
 	const item = (held: ListItem): unknown => {
 		const children = held.children.map((child) => listOf(child, true));
 		if (held.task === null) {
-			return h('li', { theme: 'markdown_item' }, h(Typography, { type: 'p1', label: held.text }), ...children);
+			return h('li', { theme: 'markdown_item', children: [h(Typography, { type: 'p1', label: held.text }), ...children] });
 		}
 		const done = mutable(held.task === 'done');
 		const writable = isWritable(source);
-		return h('li', { theme: ['markdown_item', 'task'] },
+		return h('li', { theme: ['markdown_item', 'task'], children: [
 			h(Checkbox, {
 				value: done,
 				disabled: !writable,
@@ -267,7 +268,8 @@ export const Markdown = (props: MarkdownProps): Mounter => (elem, _item, before,
 				},
 			}),
 			h(Typography, { type: 'p1', label: held.text }),
-			...children);
+			...children,
+		] });
 	};
 
 	const figure = (held: FigureBlock): unknown => {
@@ -298,13 +300,13 @@ export const Markdown = (props: MarkdownProps): Mounter => (elem, _item, before,
 				return h('div', { theme: 'table_scroll', tabindex: '0' },
 					h('table', { theme: ['table', 'markdown_tabular'] },
 						h('thead', { theme: 'table_head' },
-							h('tr', {}, ...held.header.map((cell, at) =>
+							h('tr', { children: held.header.map((cell, at) =>
 								h('th', { theme: ['table_heading', alignSegment(held.align[at] ?? null)], scope: 'col' },
-									h(Typography, { type: 'sm_inline', label: cell }))))),
-						h('tbody', {}, ...held.rows.map((row) =>
-							h('tr', { theme: 'table_line' }, ...row.map((cell, at) =>
+									h(Typography, { type: 'sm_inline', label: cell }))) })),
+						h('tbody', { children: held.rows.map((row) =>
+							h('tr', { theme: 'table_line', children: row.map((cell, at) =>
 								h('td', { theme: ['table_cell', alignSegment(held.align[at] ?? null)] },
-									h(Typography, { type: 'sm_inline', label: cell }))))))));
+									h(Typography, { type: 'sm_inline', label: cell }))) })) })));
 			case 'quote':
 				return h('blockquote', { theme: 'markdown_quote' }, h(Typography, { type: 'p1', label: held.text }));
 			case 'rule':
@@ -323,7 +325,7 @@ export const Markdown = (props: MarkdownProps): Mounter => (elem, _item, before,
 		through(source, (text) => {
 			assert(text === null || text === undefined || typeof text === 'string' || typeof text === 'number',
 				`Markdown source must be a string, or a cell holding one, and this one is ${typeof text}; hand it the markdown text`);
-			return h(TextModifiers, { value: list }, ...parseBlocks(String(text ?? '')).map(drawn));
+			return h(TextModifiers, { value: list, children: parseBlocks(String(text ?? '')).map(drawn) });
 		}),
 	);
 	return mount(elem, node, before, context);

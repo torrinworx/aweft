@@ -21,7 +21,7 @@ import { mutable } from '@aweftjs/core';
 import { createDocument, parseHtml, toHtml } from '@aweftjs/dom';
 import type { ElementLike, LightElement, NodeLike } from '@aweftjs/dom';
 import { Markdown, TextModifiers, Typography, context, h, hydrate, mount, parseBlocks, render, slugger } from '@aweftjs/ui';
-import type { Block, CodeBlock, MarkdownProps, Render } from '@aweftjs/ui';
+import type { Block, CodeBlock, MarkdownProps, Render, TableBlock } from '@aweftjs/ui';
 
 // The task-box rewrite is not on the surface. The test reads it through the file, as an
 // `internal.*` file would.
@@ -946,3 +946,85 @@ for (const [name, source] of [
 		assert.ok(took < 500, `${String(LONG)} characters took ${took.toFixed(0)} ms`);
 	});
 }
+
+// --- a wide table over short rows, and a text of many elements (designs 343 and 344) ----------------
+
+const row = (cells: readonly string[]): string => `| ${cells.join(' | ')} |`;
+const named = (prefix: string, count: number): string[] => Array.from({ length: count }, (_, at) => `${prefix}${String(at)}`);
+const table = (header: readonly string[], rows: readonly (readonly string[])[]): string =>
+	[row(header), row(header.map(() => '---')), ...rows.map(row)].join('\n');
+
+test('a table holds its first 20 columns: a cell past the 20th in the header, the delimiter or a row is dropped', () => {
+	const wide = `${row(named('h', 21))}\n${row([...Array<string>(20).fill('---'), '--:'])}\n${row(named('c', 21))}`;
+	assert.deepEqual(parseBlocks(wide), [{
+		kind: 'table', header: named('h', 20), align: Array<null>(20).fill(null), rows: [named('c', 20)],
+	}]);
+	const { root, stop } = page(h(Markdown, { source: wide }));
+	assert.equal(tags(root).filter((tag) => tag === 'th').length, 20);
+	assert.equal(tags(root).filter((tag) => tag === 'td').length, 20);
+	stop();
+	assert.deepEqual(parseBlocks(table(named('h', 20), [named('c', 20)])), [{
+		kind: 'table', header: named('h', 20), align: Array<null>(20).fill(null), rows: [named('c', 20)],
+	}], 'a table of 20 is whole');
+});
+
+test('a short row is filled out to the header\'s width while 10,000 filled cells last, and past that draws what it has', () => {
+	// 500 rows of one cell under 20 columns fill 9,500; the next table fills 26 more rows of 19,
+	// 9,994, and a row short by 19 no longer fits in what is left, 6. A row short by 6 still does,
+	// and one short by 1 after it does not. The cells are long, so the text is longer than 10,000.
+	const first = table(named('a', 20), Array.from({ length: 500 }, () => ['x'.repeat(20)]));
+	const second = table(named('b', 20), [...Array.from({ length: 28 }, () => ['y']), named('z', 14), named('w', 19)]);
+	const [one, , two] = parseBlocks(`${first}\n\npara\n\n${second}`) as [TableBlock, Block, TableBlock];
+	const full = (cell: string): string[] => [cell, ...Array<string>(19).fill('')];
+	assert.ok(one.rows.every((cells) => cells.length === 20));
+	assert.deepEqual(two.rows.slice(0, 26), Array.from({ length: 26 }, () => full('y')));
+	assert.deepEqual(two.rows.slice(26, 28), [['y'], ['y']]);
+	assert.deepEqual(two.rows[28], [...named('z', 14), '', '', '', '', '', '']);
+	assert.deepEqual(two.rows[29], named('w', 19));
+	assert.deepEqual(parseBlocks(table(named('h', 8), [['1', '2', '3']]))[0], {
+		kind: 'table', header: named('h', 8), align: Array<null>(8).fill(null), rows: [['1', '2', '3', '', '', '', '', '']],
+	}, 'a text with fills left draws a short row out to the header');
+});
+
+// A text of 1,136 characters filled 10,000 cells, so a page of many short comments drew ten cells
+// for each character on it.
+test('a text fills no more cells than it has characters', () => {
+	const source = `${row(named('h', 20))}\n${row(named('h', 20).map(() => '-'))}\n${'|\n'.repeat(500)}`;
+	const [held] = parseBlocks(source) as [TableBlock];
+	const filledRows = Math.floor(source.length / 19);
+	assert.deepEqual(held.rows.map((cells) => cells.length), [...Array<number>(filledRows).fill(20), ...Array<number>(500 - filledRows).fill(1)]);
+});
+
+// A header of 100 columns over rows of `|` drew 100 cells for every two characters: 1,602
+// characters threw on a server render and 50,000 ran the heap out of memory. Now 20 columns are
+// filled until 10,000 cells are, and then each row draws its one cell.
+test('a wide header over 200,000 characters of short rows draws at most 10,000 cells more than the rows write', async () => {
+	const head = `${'|a'.repeat(100)}\n${'|-'.repeat(100)}\n`;
+	const rows = Math.floor((LONG - head.length) / 2);
+	const [held] = parseBlocks(head + '|\n'.repeat(rows)) as [TableBlock];
+	const filledRows = Math.floor(10_000 / 19);
+	assert.equal(held.rows.reduce((sum, cells) => sum + cells.length, 0), filledRows * 20 + (rows - filledRows));
+	const small = head + '|\n'.repeat(5_000);
+	const markup = await render(h(Markdown, { source: small }), { context: context() });
+	assert.equal(markup.split('<td').length - 1, filledRows * 20 + (5_000 - filledRows));
+});
+
+// One paragraph of about 70,000 runs was spread into `h` by `Typography` and again by `h` into
+// `dom`'s, and 200,000 characters of each threw. A spread of 200,000, one level, throws too.
+for (const [name, source] of [
+	['`**a** ` repeated', filled('', '**a** ')],
+	['`` `a` `` repeated', filled('', '`a` ')],
+	['`\\*` repeated, twice as long', filled('', '\\*').repeat(2)],
+	['`[a](b) ` repeated', filled('', '[a](b) ')],
+] as const) {
+	test(`a long text of ${name} renders on a server`, async () => {
+		const markup = await render(h(Markdown, { source }), { context: context() });
+		assert.ok(markup.length > LONG / 4, 'the text rendered');
+	});
+}
+
+// The blocks of a text were spread into `h`, which threw past about 120,000 of them.
+test('a text of 130,000 rules renders on a server', async () => {
+	const markup = await render(h(Markdown, { source: '---\n'.repeat(130_000) }), { context: context() });
+	assert.equal(markup.split('<hr').length - 1, 130_000);
+});
