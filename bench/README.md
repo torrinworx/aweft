@@ -185,3 +185,34 @@ The other shapes the script reads (`[a](b "`, a link to control characters, `*a 
 double backtick, `<a`, `<a@b.`, a long URL, `\`) grew about twice when the text doubled before and
 after, and stayed where they were: `***a ` and `\` at about 110 ms and 20 ms at 100,000 characters,
 the rest under 2 ms. The growth on a line under a millisecond is the timer's, not the code's.
+
+### What designs 343 and 344 moved
+
+`markdown.ts` and `children.ts` on this machine, a server render, each line the best of three inner
+runs, before and after run back to back. Before is the sources before designs 343 and 344, after
+is with both. Milliseconds at 10,000, 50,000, 100,000 and 200,000 characters (children for
+`children.ts`), and how much the time grew from 100,000 to 200,000:
+
+| Shape | Before | After | Growth before | Growth after |
+|---|---|---|---|---|
+| `# a` lines | 35.2 / 333.4 / 897.9 / 2,681.0 | 35.2 / 212.2 / 428.5 / 897.1 | 3.0 | 2.1 |
+| `- a` lines | 46.0 / 380.8 / 997.0 / 2,799.9 | 42.0 / 244.4 / 509.4 / 953.9 | 2.8 | 1.9 |
+| `**a** ` repeated | 18.6 / 123.6 / 329.8 / throws | 17.5 / 92.7 / 199.7 / 360.8 | | 1.8 |
+| `` `a` `` repeated | 15.8 / 126.4 / 437.8 / throws | 13.3 / 88.7 / 207.6 / 392.5 | | 1.9 |
+| `\*` repeated | 1.9 / 14.2 / 47.7 / throws | 1.6 / 7.5 / 22.1 / 41.0 | | 1.9 |
+| `\` repeated | 1.8 / 8.4 / 25.9 / throws | 1.5 / 7.6 / 18.9 / 50.6 | | 2.7 |
+| 100 columns over rows of `\|` | throws / out of memory / out of memory / out of memory | 337.8 / 824.8 / 1,479.1 / 2,885.9 | | 2.0 |
+| 20 columns over rows of `\|` | throws / throws / throws / throws | 344.3 / 793.8 / 1,572.4 / 2,815.7 | | 1.8 |
+| 10,000 to 100,000 children as arguments | 49.3 / 282.0 / throws | 30.5 / 215.4 / 396.3 | | |
+| 10,000 to 200,000 children as the prop | 196.6 / 3,658.3 / 12,919.9 / 45,940.3 | 32.6 / 188.9 / 313.6 / 771.5 | 3.6 | 2.5 |
+
+Out of memory is the process ending on a 4 GB heap: the 100 columns are 100 cells for every two
+characters. With the column cap alone, before the 10,000 filled cells, the 20 column shape drew
+99,200 cells at 10,000 characters in 2.1 s on a 1.5 GB heap and ran out of memory at 40,000
+(design 343). The tables still cost the most per character of any shape here, about one element
+per character, which is what drawing an element costs on a server render: about 13 KB of heap and
+20 microseconds each. The arguments stop at 100,000 because a spread of more is past the engine's
+stack at the call itself. The other shapes the script reads stayed where they were, except `***a `
+at 200,000 characters, 327.6 ms before and 211.9 after, growing 2.9 times from 100,000 before and
+1.9 after.
+
