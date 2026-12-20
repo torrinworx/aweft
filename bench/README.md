@@ -43,6 +43,7 @@ Follow it in order. A step skipped is how a change that did nothing gets kept.
 | `dom-live.ts` | What 1,000 rows still hold in Chromium once they are up, by the function that allocated it, both idioms | `node bench/dom-live.ts` |
 | `hoist.ts` | What static hoisting is worth in Chromium: the benchmark row built through `h` calls against one `template` instance, inside a mount and outside one | `node bench/hoist.ts` |
 | `perf-lab.ts` | The row path in Chromium at a finer grain: small operations repeated inside the timed block, the cell-of-array idiom that is the only caller of `setItems`, the same row as a hoisted template on the `compiled:` lines, and the DOM calls per row for both | `node bench/perf-lab.ts [label]` |
+| `markdown.ts` | What `Markdown` costs on a server render at 10,000, 50,000 and 100,000 characters of each hostile shape, and how much it grows when the text doubles | `node --conditions=aweft-source --import @aweftjs/build/loader bench/markdown.ts [shape]` |
 
 `npm run bench` runs all of them in order. The six browser scripts, `dom-rows.ts`,
 `dom-heap.ts`, `dom-alloc.ts`, `dom-live.ts`, `perf-lab.ts` and `hoist.ts`, need the Chromium the root gate installs (`npm run browser`); they emit the
@@ -153,3 +154,33 @@ After against before in that run: the document idiom 0.990 on `total` and 0.929 
 prebuilt idiom 0.968 and 0.835. What did not move is the document idiom's clear line, 30.2 ms
 against the prebuilt idiom's 24.2: the commit's part of a clear is under a millisecond per
 thousand rows, and the rest is the row teardown, which those changes did not touch.
+
+### What design 342 moved
+
+`markdown.ts` on this machine, a server render, each line the best of three inner runs. Before is
+the best of two invocations on the sources before design 342, after the best of five, run back to
+back. Milliseconds at 10,000, 50,000 and 100,000 characters, and how much the time grew from
+50,000 to 100,000:
+
+| Shape | Before | After | Growth before | Growth after |
+|---|---|---|---|---|
+| spaces then a letter | 27.2 / 695.5 / 2,953.6 | 0.1 / 0.2 / 0.3 | 4.2 | 1.5 |
+| a word, spaces, a word | 28.5 / 710.6 / 2,907.1 | 0.1 / 0.1 / 0.2 | 4.1 | 2.0 |
+| `**a ` repeated | 6.7 / 172.5 / 690.9 | 0.2 / 1.0 / 1.9 | 4.0 | 1.9 |
+| `__a ` repeated | 8.1 / 197.7 / 795.8 | 0.3 / 0.9 / 1.9 | 4.0 | 2.1 |
+| `![a` repeated | 14.4 / 311.3 / 1,376.1 | 0.3 / 1.0 / 2.0 | 4.4 | 2.0 |
+| `[` repeated | 33.4 / 820.9 / 3,267.0 | 0.5 / 2.0 / 3.5 | 4.0 | 1.8 |
+| `[a` repeated | 17.1 / 418.9 / 1,629.5 | 0.3 / 1.1 / 1.8 | 3.9 | 1.6 |
+| a heading, spaces, a word | 73.9 / 1,771.1 / 7,026.8 | 0.1 / 0.3 / 0.6 | 4.0 | 2.0 |
+| a heading of `[` | 64.2 / 1,580.2 / 6,344.8 | 0.7 / 3.1 / 5.4 | 4.0 | 1.7 |
+| a heading of `[a](` | 9.3 / 205.7 / 826.7 | 0.3 / 1.4 / 2.9 | 4.0 | 2.1 |
+| a task of `[` | 63.3 / 1,628.1 / 6,475.7 | 0.6 / 2.0 / 5.2 | 4.0 | 2.6 |
+| a figure caption of `[a](` | 8.4 / 204.3 / 804.5 | 0.3 / 1.2 / 2.5 | 3.9 | 2.1 |
+| a table row, then spaces | 56.6 / 1,428.0 / 5,805.8 | 0.1 / 0.1 / 0.3 | 4.1 | 3.0 |
+| a delimiter, then spaces | 69.3 / 1,646.4 / 6,783.4 | 0.1 / 0.2 / 0.4 | 4.1 | 2.0 |
+| an item, spaces, a line separator | 66.8 / 1,592.0 / 6,401.3 | 0.1 / 0.3 / 0.5 | 4.0 | 1.7 |
+
+The other shapes the script reads (`[a](b "`, a link to control characters, `*a `, `***a `, a
+double backtick, `<a`, `<a@b.`, a long URL, `\`) grew about twice when the text doubled before and
+after, and stayed where they were: `***a ` and `\` at about 110 ms and 20 ms at 100,000 characters,
+the rest under 2 ms. The growth on a line under a millisecond is the timer's, not the code's.

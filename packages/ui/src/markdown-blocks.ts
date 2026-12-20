@@ -72,12 +72,22 @@ export interface RuleBlock { readonly kind: 'rule'; }
 export type Block = HeadingBlock | ParagraphBlock | CodeBlock | ListBlock | TableBlock | QuoteBlock | RuleBlock | FigureBlock;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
-const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*$/;
+// The text runs from its first character that is not a space to its last, so a run of spaces
+// inside it is read once rather than once per place the text could end.
+export const HEADING = /^ {0,3}(#{1,6})(?:\s+(\S(?:.*\S)?))?\s*$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^ {0,3}>\s?(.*)$/;
-const ITEM = /^(\s*)([-+*]|\d{1,9}[.)])(\s+)(.*)$/;
+// Each run of spaces is taken whole, through a lookahead and a backreference, as JavaScript has no
+// atomic group: a shorter run never matches where the whole one did not.
+export const ITEM = /^(?=(\s*))\1([-+*]|\d{1,9}[.)])(?=(\s+))\3(.*)$/;
+// A closing run of `#` starts where its spaces start, the one place that run is read from.
+export const CLOSING = /(?<!\s)\s+#+$/;
+// Two trailing spaces, read from the last two characters rather than from every space before them.
+export const HARD_BREAK = /\s\s$/;
 const TASK = /^\[([ xX])\]\s+(.*)$/;
-const DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+// A space before an optional pipe and a space after it are one run when the pipe is not there, so
+// the pipe carries the spaces after it.
+export const DELIMITER = /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/;
 // A whole line that is one image: the alt, which may hold one level of brackets so a link can
 // sit in a caption; a source that may hold one level of parentheses, as a link's may; a title,
 // read and dropped as a link's is; and the size suffix.
@@ -106,9 +116,16 @@ export const isSafeHref = (href: string): boolean => {
 /** The columns a line's leading whitespace covers: a tab is four, as a reader of markdown counts it. */
 const columns = (indent: string): number => indent.replace(/\t/g, '    ').length;
 
+// `[words](address)`. A `[` whose `]` has no `(` after it, and a `(` with no `)` after it, are taken
+// as they stand up to where every later `[` would fail the same way, so the text is read once.
+const LINK_WORDS = /\[([^\]]*)\]\([^)]*\)|\[[^\]]*\]\([^)]*$|\[[^\]]*/g;
+
+/** A text with each `[words](address)` in it as its words. */
+export const linkWords = (text: string): string =>
+	text.replace(LINK_WORDS, (link: string, words: string | undefined) => words ?? link);
+
 /** The marks a heading's text carries, dropped for its id. */
-const plain = (text: string): string => text
-	.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+const plain = (text: string): string => linkWords(text)
 	.replace(/`([^`]*)`/g, '$1')
 	.replace(/\*\*([^*]*)\*\*/g, '$1')
 	.replace(/\*([^*]*)\*/g, '$1');
@@ -262,7 +279,7 @@ export const parseBlocks = (source: string): Block[] => {
 
 		const heading = HEADING.exec(line);
 		if (heading !== null) {
-			const text = (heading[2] ?? '').replace(/\s+#+$/, '').trim();
+			const text = (heading[2] ?? '').replace(CLOSING, '').trim();
 			blocks.push({ kind: 'heading', level: heading[1]!.length, text, id: id(text) });
 			at += 1;
 			continue;
@@ -332,7 +349,7 @@ export const parseBlocks = (source: string): Block[] => {
 		let text = '';
 		for (let index = 0; index < held.length; index += 1) {
 			const own = held[index]!.trim();
-			const hard = /\s{2,}$/.test(held[index]!);
+			const hard = HARD_BREAK.test(held[index]!);
 			text += own;
 			if (index < held.length - 1) text += hard ? '\n' : ' ';
 		}
