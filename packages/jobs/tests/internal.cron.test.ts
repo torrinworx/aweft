@@ -151,6 +151,24 @@ test('a zone that moves its clocks on the half hour is read minute by minute, an
 	}
 });
 
+test('midnight of the day after the clocks move is found by a row that runs on some days only', () => {
+	// Toronto goes forward on the Sunday in between. Midnight on the Monday is 04:00 UTC.
+	const monday = Date.UTC(2026, 2, 9, 4, 0);
+	const before = Date.UTC(2026, 2, 7, 12, 0);
+	assert.equal(nextCron(parseCron('0 0 * * 1'), 'America/Toronto', before), monday, 'by weekday');
+	assert.equal(nextCron(parseCron('0 0 9 * *'), 'America/Toronto', before), monday, 'by day of the month');
+	const cases: [string, number][] = [
+		['America/Toronto', before], ['America/Toronto', Date.UTC(2026, 9, 31, 12)],
+		['Europe/London', Date.UTC(2026, 2, 28, 12)], ['Australia/Lord_Howe', Date.UTC(2026, 9, 2, 12)],
+	];
+	for (const [tz, from] of cases) {
+		for (const text of ['0 0 * * 1', '*/20 0 * * MON,WED', '45 0 2,9,30 * *', '30 23 * * 1']) {
+			const spec = parseCron(text);
+			assert.equal(nextCron(spec, tz, from), scan(spec, tz, from, 10), `${text} in ${tz}`);
+		}
+	}
+});
+
 test('agrees with the scan through zones that move their clocks at midnight', () => {
 	// Santiago goes back at 00:00 and forward at 00:00 again; Havana goes forward at 00:00 and
 	// so do the Azores. A row that runs on one day of the month is the case that skips days, so

@@ -192,10 +192,11 @@ export const nextCron = (spec: CronSpec, tz: string, from: number): number | und
 			// The zone shifts inside this hour. Read the minutes one at a time.
 			for (let m = t; m < blockEnd; m += MINUTE) if (matches(spec, wallAt(m, tz))) return m;
 		} else if (!has(spec.month, wall.month) || !dayMatches(spec, wall)) {
-			// Not today. Jump to the next wall midnight as this offset reckons it. A zone that
-			// moves its clocks at midnight lands here on the new day's first minute either way;
-			// one that moved them forward across midnight would lose its first hour, and none does.
-			t = Math.max(blockEnd, Date.UTC(wall.year, wall.month - 1, wall.day + 1) - offset * MINUTE);
+			// Not today. Jump to the next wall midnight as this offset reckons it, unless the zone
+			// shifts before then: that midnight is then an hour out, and jumping could pass the
+			// day's first minutes. Such a day is walked by the hour.
+			const midnight = Date.UTC(wall.year, wall.month - 1, wall.day + 1) - offset * MINUTE;
+			t = offsetAt(midnight, tz) === offset ? midnight : blockEnd;
 			continue;
 		} else if (has(spec.hour, wall.hour)) {
 			for (const minute of spec.minute.any ? EVERY_MINUTE : spec.minute.list) {
